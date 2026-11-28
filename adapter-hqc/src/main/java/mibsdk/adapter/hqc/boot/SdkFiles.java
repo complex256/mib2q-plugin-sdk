@@ -15,7 +15,10 @@ public final class SdkFiles {
      */
     public static final String PERSIST = "/mnt/persist/mibsdk";
 
-    /** RAM root ({@code SdkRoots.ram()}): cache/. {@code /tmp} holds no directories, {@code /ramdisk} does. */
+    /**
+     * RAM root ({@code SdkRoots.ram()}): cache/, power.session (the boot guard tells a power cycle from an HMI restart
+     * by it). {@code /tmp} holds no directories, {@code /ramdisk} does; both are tmpfs, wiped by a power cycle.
+     */
     public static final String RAM = "/ramdisk/mibsdk";
 
     /** Firmware version file; its {@code HMI = ...} line selects the adapter. */

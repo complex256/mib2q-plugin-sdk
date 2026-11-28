@@ -88,7 +88,8 @@ public final class ConfiguratorCore {
                 warn("configurator: ui.forcefail=" + forceFail);
             }
             int threshold = cfg.safeModeAfterUnhealthyBoots();
-            boolean safeMode = BootGuard.wouldEnterSafeMode(cfg.bootStateFile(), cfg.safeModeMarker(), threshold);
+            boolean safeMode = BootGuard.wouldEnterSafeMode(cfg.bootStateFile(), cfg.safeModeMarker(),
+                    cfg.powerSessionMarker(), threshold);
             boolean wrapLoop = BootGuard.wrapLoopDetected(cfg.bootStateFile(), threshold);
             boolean supported = HqcVersion.SUPPORTED.equals(version);
             on = supported && !safeMode && !wrapLoop;

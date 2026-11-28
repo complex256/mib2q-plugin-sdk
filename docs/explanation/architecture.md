@@ -46,7 +46,10 @@ why a plugin cannot call a stock HMI class even by accident.
 3. The configurator checks `/ifs/version_info.txt` and selects an adapter. No matching adapter means the
    SDK stops and loads no plugins.
 4. The `BootGuard` reads `boot.state`. If the previous boots were unhealthy, this is a safe-mode boot:
-   pending overrides are restored and no plugins load.
+   pending overrides are restored and no plugins load. A run counts as unhealthy only if the HMI restarted
+   within one power session: the guard keeps a marker, `/ramdisk/mibsdk/power.session`, that a power cycle
+   wipes. With the marker missing, the previous run ended with the unit's power (for example a wake-up with the
+   ignition off) and is not counted. If the marker cannot be created, every unclean run counts, as before.
 5. After the configured delay (30 s by default), the runtime discovers `plugins/*.jar`, validates each
    `plugin.json`, checks grants and enables the plugins in dependency order.
 6. `healthyAfterMs` (60 s) after loading, the boot is marked healthy.

@@ -46,7 +46,7 @@ import mibsdk.runtime.vehicle.OverrideLedger;
  * </pre>
  * Files: read-only at runtime, under {@link SdkRoots#install()}: sdk.properties, grants.properties, SAFE_MODE,
  * plugins/, icons/&lt;id&gt;/, icons-sdk/; writable and persistent, under {@link SdkRoots#persist()}: boot.state, ledger.properties, data/,
- * plugins.properties (the user's on/off choices); in RAM, under {@link SdkRoots#ram()}: cache/.
+ * plugins.properties (the user's on/off choices); in RAM, under {@link SdkRoots#ram()}: cache/, power.session.
  * Never put these in {@code bundles.properties}: every unknown key there is a bundle definition.
  */
 public final class RuntimeConfig {
@@ -168,6 +168,14 @@ public final class RuntimeConfig {
     /** Persistent: the boot guard's crash counter ({@link BootGuard}). */
     public File bootStateFile() {
         return new File(roots.persist(), "boot.state");
+    }
+
+    /**
+     * RAM: the boot guard's power-session marker ({@link BootGuard}); a power cycle wipes it, an HMI restart does
+     * not.
+     */
+    public File powerSessionMarker() {
+        return new File(roots.ram(), "power.session");
     }
 
     /** Persistent: the override ledger ({@link OverrideLedger}). */

@@ -4,6 +4,17 @@ All notable changes to the SDK package and the plugin API. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semver as mibpkg compares them.
 Bench builds carried a `+bench.N` tag and are not releases.
 
+## Unreleased
+
+### Fixed
+
+- **A power cycle no longer counts as an unhealthy boot.** A unit that woke with the ignition off and powered down
+  again within a minute or two counted each wake-up as a crash, so three of them put the SDK in safe mode. The boot
+  guard now keeps a power-session marker, `/ramdisk/mibsdk/power.session` (tmpfs, wiped by a power cycle): with the
+  marker missing at boot, the previous run is not counted. HMI restarts within one power session still count, so a
+  crash loop still enters safe mode after three. If `/ramdisk` is missing or not writable, every unclean run counts,
+  as before.
+
 ## 0.9.0 — 2026-11-18
 
 ### Changed

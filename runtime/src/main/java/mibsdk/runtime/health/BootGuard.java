@@ -41,6 +41,21 @@ import mibsdk.runtime.util.DurableFiles;
  * it latches like safe mode: a pass-through boot that runs fine proves nothing about wrapping, so only
  * {@link #reset()} (mibsdk-dev safe-mode off) clears it.
  *
+ * <p>Power cycles are not crashes. The unit can wake with the ignition off (KL15 never on, so no
+ * {@link #markCleanShutdown}) and power down again within a minute or two: before this, each such wake-up that got as
+ * far as {@link #markPluginsLoading} counted as an unhealthy boot, and three of them tripped safe mode. The guard
+ * therefore keeps a power-session marker ({@code power.session} under the RAM root, {@code /ramdisk/mibsdk} on the
+ * unit, a tmpfs that a power cycle wipes). {@link #beginBoot} creates it (temp file, rename: never seen half
+ * written). If it was missing, this is the first runtime boot since the unit powered up, so the previous run ended
+ * with the power, not a crash: it is not counted. If it was there (or its temp file was: an earlier boot of this
+ * power session died while creating it), the HMI restarted within one power session and the previous run counts as
+ * before, so a real HMI crash loop still trips safe mode. Fallback, when the marker cannot be created (RAM root
+ * missing or unwritable, or no marker configured): every unclean run counts, exactly as before the marker existed;
+ * losing crash-loop protection is worse than a spurious safe mode, which mibpkg can clear. A unit-level reset caused
+ * by a plugin (watchdog, kernel panic) also wipes the RAM root and so is not counted; only HMI restarts are.
+ * Counts already in {@code boot.state} are never lowered by a power cycle: safe mode still lasts until
+ * {@link #reset()}. {@code wrapBoots} is unaffected.
+ *
  * <p>Writes go to a temp file, fsync, rename (as the ledger does); they never throw (logged instead). While the
  * last write failed the guard is {@link #inert()}: it cannot count crashes, and the runtime says so.
  * Called on the runtime control thread and, for {@link #markCleanShutdown}, on the publishing thread.
@@ -51,6 +66,8 @@ public final class BootGuard {
     static final String LAST_SHUTDOWN_CLEAN = "lastShutdownClean";
     static final String WRAP_BOOTS = "wrapBoots";
     private static final String SOURCE = "mibsdk";
+    /** Content of the power-session marker; only its existence matters. */
+    private static final byte[] POWER_SESSION_TEXT = { 'p', 'o', 'w', 'e', 'r', '\n' };
 
     /** One reading of boot.state. */
     private static final class State {
@@ -61,6 +78,7 @@ public final class BootGuard {
 
     private final File bootState;
     private final File safeModeMarker;
+    private final File powerSession; // null: no marker, every unclean run counts
     private final int threshold;
     private final RingLog log;
     private int unhealthyBoots; // guarded by this
@@ -76,8 +94,17 @@ public final class BootGuard {
     }
 
     public BootGuard(File bootState, File safeModeMarker, int threshold, RingLog log) {
+        this(bootState, safeModeMarker, null, threshold, log);
+    }
+
+    /**
+     * @param powerSession the power-session marker, on a file system a power cycle wipes (see the class comment);
+     *        null counts every unclean run, power cycle or not
+     */
+    public BootGuard(File bootState, File safeModeMarker, File powerSession, int threshold, RingLog log) {
         this.bootState = bootState;
         this.safeModeMarker = safeModeMarker;
+        this.powerSession = powerSession;
         this.threshold = threshold;
         this.log = log;
     }
@@ -87,11 +114,23 @@ public final class BootGuard {
      * before the runtime). Never throws.
      */
     public static boolean wouldEnterSafeMode(File bootState, File safeModeMarker, int threshold) {
+        return wouldEnterSafeMode(bootState, safeModeMarker, null, threshold);
+    }
+
+    /**
+     * As {@link #wouldEnterSafeMode(File, File, int)}, also predicting {@link #beginBoot}'s power-cycle check: with
+     * the marker missing and creatable, the previous run is not counted. Read-only, so it runs before beginBoot
+     * creates the marker. Never throws.
+     */
+    public static boolean wouldEnterSafeMode(File bootState, File safeModeMarker, File powerSession, int threshold) {
         try {
             if (safeModeMarker != null && safeModeMarker.exists()) {
                 return true;
             }
             State st = load(bootState, null);
+            if (powerSession != null && !sessionMarked(powerSession) && creatable(powerSession)) {
+                st.lastShutdownClean = true; // a power cycle: beginBoot will not count the previous run
+            }
             return counted(st) >= threshold;
         } catch (Throwable t) {
             return true; // as beginBoot's caller: cannot count crashes, do not risk a boot loop
@@ -131,9 +170,17 @@ public final class BootGuard {
         }
     }
 
-    /** Counts the previous boot and records this one as clean until plugins load; true means SAFE MODE. */
+    /**
+     * Counts the previous boot (unless the unit power-cycled since: see the class comment) and records this one as
+     * clean until plugins load; true means SAFE MODE.
+     */
     public synchronized boolean beginBoot() {
         read();
+        if (startPowerSession() && !lastShutdownClean) {
+            append(log, "INFO", "previous run ended in a power cycle (" + powerSession.getName()
+                    + " was missing): not counted as an unhealthy boot");
+            lastShutdownClean = true;
+        }
         unhealthyBoots = counted(currentState());
         lastShutdownClean = true; // this boot counts only once plugins start loading
         write();
@@ -216,6 +263,39 @@ public final class BootGuard {
     public synchronized int wrapBoots() {
         loadOnce();
         return wrapBoots;
+    }
+
+    /**
+     * Creates the power-session marker if missing. True only if it was missing and is now created: the first boot
+     * of this power session. False if it was there (an HMI restart), there is none configured, or it cannot be
+     * created (logged; the fallback counts the previous run).
+     */
+    private boolean startPowerSession() {
+        if (powerSession == null || sessionMarked(powerSession)) {
+            return false;
+        }
+        try {
+            DurableFiles.replace(powerSession, POWER_SESSION_TEXT, fileOps); // a failed final sync is fine: RAM
+            return true;
+        } catch (Throwable t) {
+            append(log, "WARN", "cannot create " + powerSession + ": a power cycle cannot be told from an HMI"
+                    + " restart, so an unclean previous run counts (" + SdkRuntime.describe(t) + ")");
+            return false;
+        }
+    }
+
+    /** The marker, or its temp file (a boot of this power session died while creating it), exists. */
+    private static boolean sessionMarked(File powerSession) {
+        return powerSession.exists() || tmpFile(powerSession).exists();
+    }
+
+    /** Whether {@link #startPowerSession} could create {@code f}: its nearest existing ancestor is a writable directory. */
+    private static boolean creatable(File f) {
+        File d = f.getAbsoluteFile().getParentFile();
+        while (d != null && !d.exists()) {
+            d = d.getParentFile();
+        }
+        return d != null && d.isDirectory() && d.canWrite();
     }
 
     /** True if it changed wrapBoots. */

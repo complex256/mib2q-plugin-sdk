@@ -104,9 +104,13 @@ public final class UiTestRuntime {
         write(new File(roots.persist(), "plugins.properties"), text);
     }
 
-    /** Writes {@code <persist>/boot.state} before the next start. */
+    /**
+     * Writes {@code <persist>/boot.state} before the next start, as left by an earlier HMI run of this power session
+     * (so {@code <ram>/power.session} exists too and that run counts; see BootGuard).
+     */
     void bootState(String text) throws IOException {
         write(new File(roots.persist(), "boot.state"), text);
+        write(new File(roots.ram(), "power.session"), "power\n");
     }
 
     public SdkRuntime start() throws IOException {

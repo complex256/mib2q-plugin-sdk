@@ -309,6 +309,160 @@ class BootGuardTest {
         assertEquals("1", props().getProperty("unhealthyBoots"));
     }
 
+    // ---- power.session: a power cycle (RAM root wiped) is not a crash; an HMI restart within one session is ----
+
+    private File ram() {
+        return new File(new File(tmp, "ramdisk"), "mibsdk");
+    }
+
+    private File session() {
+        return new File(ram(), "power.session");
+    }
+
+    /** A new guard per HMI start, with the power-session marker under the RAM root. */
+    private BootGuard sessionBoot(RingLog log) {
+        return new BootGuard(state, marker, session(), 3, log);
+    }
+
+    /** The unit loses power: the tmpfs RAM root is gone (its parent, /ramdisk, stays a mount point). */
+    private void powerCycle() {
+        File[] files = ram().listFiles();
+        if (files != null) {
+            for (File f : files) {
+                assertTrue(f.delete(), f.toString());
+            }
+        }
+        assertTrue(!ram().exists() || ram().delete());
+    }
+
+    /** Loads plugins, then dies with no IgnitionChanged and no health: returns beginBoot's verdict. */
+    private boolean crashingSessionBoot(RingLog log) {
+        BootGuard g = sessionBoot(log);
+        boolean safe = g.beginBoot();
+        if (!safe) {
+            g.markPluginsLoading(false);
+        }
+        return safe;
+    }
+
+    private static boolean logged(RingLog log, String level, String text) {
+        for (String line : log.snapshot()) {
+            if (line.contains(" " + level + " ") && line.contains(text)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 11-27: three wake-ups with KL15 off only, each powered down within 1-2 min, must not trip safe mode. */
+    @Test
+    void powerCycleWithoutIgnitionOnIsNotCounted() throws Exception {
+        RingLog log = new RingLog(50);
+        for (int i = 0; i < 3; i++) {
+            powerCycle();
+            assertFalse(BootGuard.wouldEnterSafeMode(state, marker, session(), 3), "configurator, wake-up " + (i + 1));
+            assertFalse(crashingSessionBoot(log), "wake-up " + (i + 1)); // plugins load, then the power goes
+            assertEquals("false", props().getProperty("lastShutdownClean"));
+        }
+        powerCycle();
+        assertFalse(BootGuard.wouldEnterSafeMode(state, marker, session(), 3));
+        assertFalse(sessionBoot(log).beginBoot(), "the next drive is normal");
+        assertEquals("0", props().getProperty("unhealthyBoots"));
+        assertTrue(logged(log, "INFO", "previous run ended in a power cycle"), log.snapshot().toString());
+        assertFalse(logged(log, "WARN", "power.session"), log.snapshot().toString());
+    }
+
+    @Test
+    void hmiRestartsInOnePowerSessionStillTripSafeModeAtThree() throws Exception {
+        powerCycle();
+        for (int i = 0; i < 3; i++) {
+            assertFalse(crashingSessionBoot(null), "HMI start " + (i + 1)); // marker present from the 2nd on
+        }
+        assertTrue(BootGuard.wouldEnterSafeMode(state, marker, session(), 3), "configurator agrees");
+        assertTrue(sessionBoot(null).beginBoot(), "three HMI crashes in one power session: safe mode");
+        assertEquals("3", props().getProperty("unhealthyBoots"));
+
+        powerCycle();
+        assertTrue(sessionBoot(null).beginBoot(), "a power cycle does not end safe mode: only a reset does");
+        assertEquals("3", props().getProperty("unhealthyBoots"));
+    }
+
+    @Test
+    void aPowerCycleSkipsOnlyTheRunItEndedNotEarlierCrashes() throws Exception {
+        powerCycle();
+        assertFalse(crashingSessionBoot(null));
+        assertFalse(crashingSessionBoot(null)); // 1
+        assertFalse(crashingSessionBoot(null)); // 2; this run then ends with the power
+        powerCycle();
+        assertFalse(crashingSessionBoot(null), "the run the power cycle ended is not counted");
+        assertEquals("2", props().getProperty("unhealthyBoots"));
+        assertTrue(sessionBoot(null).beginBoot(), "an HMI crash after it is the third");
+    }
+
+    @Test
+    void ignitionOnThenOffRunIsClean() throws Exception {
+        for (int i = 0; i < 3; i++) {
+            powerCycle();
+            BootGuard g = sessionBoot(null);
+            assertFalse(g.beginBoot(), "drive " + (i + 1));
+            g.markPluginsLoading(false);
+            g.markCleanShutdown(); // IgnitionChanged(false) after a short drive, before healthyAfterMs
+            assertEquals("true", props().getProperty("lastShutdownClean"));
+        }
+        BootGuard g = sessionBoot(null); // HMI restart after ignition-off, same power session: also clean
+        assertFalse(g.beginBoot());
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\n", text());
+    }
+
+    @Test
+    void markerIsWrittenAtomically() throws Exception {
+        powerCycle();
+        assertFalse(sessionBoot(null).beginBoot());
+        assertTrue(session().isFile());
+        assertFalse(new File(ram(), "power.session.tmp").exists());
+        assertEquals("power\n", text(session()));
+    }
+
+    /** The temp file without the marker: a boot of this power session died while creating it. Still one session. */
+    @Test
+    void leftoverMarkerTempFileMeansSamePowerSession() throws Exception {
+        assertTrue(ram().mkdirs());
+        assertTrue(new File(ram(), "power.session.tmp").createNewFile());
+        write("unhealthyBoots=2\nlastShutdownClean=false\nwrapBoots=0\n");
+        assertTrue(BootGuard.wouldEnterSafeMode(state, marker, session(), 3));
+        assertTrue(sessionBoot(null).beginBoot());
+    }
+
+    /**
+     * Fallback: with the RAM root unusable (here a file where /ramdisk should be) the marker cannot be created, so
+     * a power cycle cannot be told from an HMI restart: every unclean run counts, as before power.session existed.
+     */
+    @Test
+    void unwritableRamdiskFallsBackToCountingEveryUncleanRun() throws Exception {
+        FileOutputStream f = new FileOutputStream(new File(tmp, "ramdisk"));
+        f.close();
+        RingLog log = new RingLog(50);
+        for (int i = 0; i < 3; i++) {
+            assertFalse(crashingSessionBoot(log), "boot " + (i + 1));
+        }
+        assertTrue(BootGuard.wouldEnterSafeMode(state, marker, session(), 3), "the configurator falls back too");
+        assertTrue(sessionBoot(log).beginBoot(), "crash-loop protection kept");
+        assertEquals("3", props().getProperty("unhealthyBoots"));
+        assertTrue(logged(log, "WARN", "a power cycle cannot be told from an HMI restart"), log.snapshot().toString());
+        assertFalse(logged(log, "INFO", "previous run ended in a power cycle"));
+    }
+
+    /** A missing RAM root is created (as after every power cycle, when /ramdisk/mibsdk is gone). */
+    @Test
+    void missingRamRootIsCreated() throws Exception {
+        assertFalse(new File(tmp, "ramdisk").exists());
+        write("unhealthyBoots=2\nlastShutdownClean=false\nwrapBoots=0\n");
+        assertFalse(BootGuard.wouldEnterSafeMode(state, marker, session(), 3));
+        assertFalse(sessionBoot(null).beginBoot(), "first boot of the power session: the last run is not counted");
+        assertTrue(session().isFile());
+        assertEquals("2", props().getProperty("unhealthyBoots"));
+    }
+
     private static String text(File f) throws IOException {
         FileInputStream in = new FileInputStream(f);
         try {
