@@ -33,6 +33,10 @@ abstract class BridgeListener implements InvocationHandler, DsiServiceProxy.SdkO
             }
             if (args != null && args.length == 2 && args[1] instanceof Integer) {
                 onUpdate(name, args[0], ((Integer) args[1]).intValue());
+            } else if (args != null && args.length == 3 && args[0] instanceof Integer && args[1] instanceof Integer
+                    && args[2] instanceof Integer) {
+                onUpdate(name, ((Integer) args[0]).intValue(), ((Integer) args[1]).intValue(),
+                        ((Integer) args[2]).intValue());
             }
         } catch (Throwable ignored) {
             // a stock callback thread must never see an SDK failure
@@ -42,4 +46,11 @@ abstract class BridgeListener implements InvocationHandler, DsiServiceProxy.SdkO
 
     /** {@code updateXxx(value, validFlag)}; every other call is ignored. Never blocks. */
     abstract void onUpdate(String method, Object value, int validFlag);
+
+    /**
+     * {@code updateXxx(int, int, validFlag)}, such as {@code updatePowerManagementState(state, event, flag)}.
+     * Ignored unless overridden. Never blocks.
+     */
+    void onUpdate(String method, int a, int b, int validFlag) {
+    }
 }

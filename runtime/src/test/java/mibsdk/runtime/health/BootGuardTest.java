@@ -8,6 +8,9 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Properties;
 import mibsdk.runtime.vehicle.OverrideLedgerTest;
 import org.junit.jupiter.api.BeforeEach;
@@ -461,6 +464,168 @@ class BootGuardTest {
         assertFalse(sessionBoot(null).beginBoot(), "first boot of the power session: the last run is not counted");
         assertTrue(session().isFile());
         assertEquals("2", props().getProperty("unhealthyBoots"));
+    }
+
+    // ---- power manager standby/off, the change log and boot.history, re-read before write ----
+
+    private List<String> logLines(RingLog log, String prefix) {
+        List<String> out = new ArrayList<String>();
+        for (String line : log.snapshot()) {
+            int at = line.indexOf(" INFO mibsdk " + prefix);
+            if (at >= 0) {
+                out.add(line.substring(at + " INFO mibsdk ".length()));
+            }
+        }
+        return out;
+    }
+
+    private List<String> history() throws IOException {
+        File f = BootGuard.historyFile(state);
+        List<String> out = new ArrayList<String>();
+        if (!f.isFile()) {
+            return out;
+        }
+        for (String line : text(f).split("\n")) {
+            assertTrue(line.matches("t=\\d+ .*"), line);
+            out.add(line.substring(line.indexOf(' ') + 1));
+        }
+        return out;
+    }
+
+    /**
+     * swagon 11-27 15:32-15:39: ignition-off wake-ups (KL15 never on) that the power manager ends with standby
+     * within 60 s of the runtime start, in one power session (the RAM root survives standby). Neither counter may
+     * move.
+     */
+    @Test
+    void shortIgnitionOffWakeEndingInPowerDownIsNotCounted() throws Exception {
+        powerCycle();
+        for (int i = 0; i < 3; i++) {
+            assertTrue(configuratorBoot(), "wake-up " + (i + 1) + " wraps"); // wrapBoots 0 -> 1
+            BootGuard g = sessionBoot(null);
+            assertFalse(g.beginBoot(), "wake-up " + (i + 1));
+            if (i != 1) {
+                g.markPluginsLoading(false); // the 30 s plugin delay ended before the standby
+            }
+            g.markCleanShutdown("power-standby(2)"); // before healthyAfterMs: no markHmiHealthy, no markHealthy
+            assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\n", text());
+        }
+        assertFalse(BootGuard.wrapLoopDetected(state, 3));
+        assertFalse(BootGuard.wouldEnterSafeMode(state, marker, session(), 3));
+        assertTrue(configuratorBoot());
+        assertFalse(sessionBoot(null).beginBoot());
+    }
+
+    /** The same wake-ups without the signal (power cut, no standby seen): wrapBoots still counts them. */
+    @Test
+    void realWrapLoopStillTripsAtThree() throws Exception {
+        powerCycle();
+        for (int i = 0; i < 3; i++) {
+            assertTrue(configuratorBoot(), "HMI start " + (i + 1));
+            BootGuard g = sessionBoot(null);
+            assertFalse(g.beginBoot());
+            // the wrapped services crash the HMI before healthyAfterMs: no mark at all
+        }
+        assertEquals("3", props().getProperty("wrapBoots"));
+        assertTrue(BootGuard.wrapLoopDetected(state, 3));
+        assertFalse(configuratorBoot(), "wrapping off from here");
+
+        BootGuard g = sessionBoot(null);
+        g.beginBoot();
+        g.markCleanShutdown("power-standby(2)");
+        assertEquals("3", props().getProperty("wrapBoots"), "a standby does not end the latch: only a reset does");
+    }
+
+    @Test
+    void everyCounterChangeIsLoggedOnceWithOldNewAndReason() throws Exception {
+        RingLog log = new RingLog(100);
+        BootGuard.countWrapBoot(state, log);
+        BootGuard g = new BootGuard(state, marker, 3, log);
+        g.beginBoot(); // nothing changes: no line
+        g.markPluginsLoading(false);
+        g.markHealthy(); // already 0: no line
+        g.markCleanShutdown("power-standby(2)");
+        BootGuard h = new BootGuard(state, marker, 3, log);
+        h.beginBoot();
+        h.markPluginsLoading(false);
+        BootGuard k = new BootGuard(state, marker, 3, log);
+        k.beginBoot(); // h crashed
+        k.markPluginsLoading(true);
+        k.markHealthy();
+        k.reset();
+
+        List<String> expected = Arrays.asList(
+                "boot.state wrapBoots 0 -> 1 reason=configurator-wrap",
+                "boot.state lastShutdownClean true -> false reason=plugins-loading",
+                "boot.state wrapBoots 1 -> 0 reason=power-standby(2)",
+                "boot.state lastShutdownClean false -> true reason=power-standby(2)",
+                "boot.state lastShutdownClean true -> false reason=plugins-loading",
+                "boot.state unhealthyBoots 0 -> 1 reason=boot-start: previous run unclean",
+                "boot.state lastShutdownClean false -> true reason=boot-start: previous run unclean",
+                "boot.state lastShutdownClean true -> false reason=plugins-loading",
+                "boot.state unhealthyBoots 1 -> 0 reason=healthy",
+                "boot.state lastShutdownClean false -> true reason=reset");
+        assertEquals(expected, logLines(log, "boot.state "));
+        List<String> journal = new ArrayList<String>();
+        for (String line : expected) {
+            journal.add(line.substring("boot.state ".length()));
+        }
+        assertEquals(journal, history(), "boot.history has the same lines, persistent");
+    }
+
+    /** The log line comes before the write: it exists even when the write fails (or the unit dies during it). */
+    @Test
+    void counterChangeIsLoggedEvenWhenTheWriteFails() throws Exception {
+        File dir = new File(tmp, "ro3");
+        FileOutputStream f = new FileOutputStream(dir); // a file where the directory should be
+        f.close();
+        RingLog log = new RingLog(50);
+        assertFalse(BootGuard.countWrapBoot(new File(dir, "boot.state"), log));
+        assertEquals(Arrays.asList("boot.state wrapBoots 0 -> 1 reason=configurator-wrap"),
+                logLines(log, "boot.state "));
+    }
+
+    /** mibpkg rewrites boot.state while the HMI runs: the guard's next write must build on that, not on its copy. */
+    @Test
+    void rereadsBootStateBeforeEveryWrite() throws Exception {
+        write("unhealthyBoots=2\nlastShutdownClean=false\nwrapBoots=2\n");
+        RingLog log = new RingLog(50);
+        BootGuard g = new BootGuard(state, marker, 3, log);
+        assertTrue(g.beginBoot());
+        assertEquals(3, g.unhealthyBoots());
+
+        write("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\n"); // mibpkg sdk safe-mode off
+        g.markPluginsLoading(false);
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=false\nwrapBoots=0\n", text(),
+                "the reset survives: neither 3 nor wrapBoots=2 comes back");
+        assertTrue(logLines(log, "boot.state lastShutdownClean true -> false").size() == 1, log.snapshot().toString());
+
+        write("unhealthyBoots=0\nlastShutdownClean=false\nwrapBoots=3\n"); // mibpkg sdk boot-state set-wrap 3
+        g.markCleanShutdown("ignition-off");
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=3\n", text(), "latched by the new file");
+        g.markHmiHealthy();
+        assertEquals("3", props().getProperty("wrapBoots"));
+        assertTrue(g.wrapLoopLatched());
+
+        write("unhealthyBoots=1\nlastShutdownClean=true\nwrapBoots=0\n");
+        g.markHealthy();
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\n", text());
+    }
+
+    @Test
+    void historyStaysBounded() throws Exception {
+        for (int i = 0; i < 400; i++) {
+            BootGuard g = boot();
+            g.beginBoot();
+            g.markPluginsLoading(false);
+            g.markCleanShutdown("ignition-off");
+        }
+        File f = BootGuard.historyFile(state);
+        assertTrue(f.length() <= BootGuard.HISTORY_MAX_BYTES, "length " + f.length());
+        assertTrue(f.length() > BootGuard.HISTORY_MAX_BYTES / 4);
+        List<String> lines = history();
+        assertEquals("lastShutdownClean false -> true reason=ignition-off", lines.get(lines.size() - 1));
+        assertEquals(lines.get(0).trim(), lines.get(0), "starts at a whole line");
     }
 
     private static String text(File f) throws IOException {

@@ -45,7 +45,7 @@ import mibsdk.runtime.vehicle.OverrideLedger;
  * ui.enabled                         true   SDK HMI UI (Car drawer rows, pages, status line); only "false" turns it off
  * </pre>
  * Files: read-only at runtime, under {@link SdkRoots#install()}: sdk.properties, grants.properties, SAFE_MODE,
- * plugins/, icons/&lt;id&gt;/, icons-sdk/; writable and persistent, under {@link SdkRoots#persist()}: boot.state, ledger.properties, data/,
+ * plugins/, icons/&lt;id&gt;/, icons-sdk/; writable and persistent, under {@link SdkRoots#persist()}: boot.state, boot.history, ledger.properties, data/,
  * plugins.properties (the user's on/off choices); in RAM, under {@link SdkRoots#ram()}: cache/, power.session.
  * Never put these in {@code bundles.properties}: every unknown key there is a bundle definition.
  */

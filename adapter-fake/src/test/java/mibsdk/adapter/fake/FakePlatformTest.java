@@ -38,6 +38,11 @@ class FakePlatformTest {
         }
 
         @Override
+        public void powerDown(String state) {
+            events.add("powerDown:" + state);
+        }
+
+        @Override
         public HookTable hooks() {
             return table;
         }

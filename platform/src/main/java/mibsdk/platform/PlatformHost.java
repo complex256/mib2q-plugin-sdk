@@ -9,6 +9,14 @@ public interface PlatformHost {
     HookTable hooks();
 
     /**
+     * The unit's power manager reports standby or off ({@code state} names it, for the log): the unit is going down,
+     * whatever the ignition did. The runtime records this run's shutdown as clean before returning (one durable
+     * write: the HMI may be killed or lose power any time after). Callable from an adapter thread, never a stock
+     * one. Never throws.
+     */
+    void powerDown(String state);
+
+    /**
      * The adapter's {@link PlatformAdapter#features()} may have changed (for example a DSI service arrived after
      * the plugin load). The runtime reads them again on its own thread. Never blocks; callable from any adapter
      * thread (never a stock one: the runtime runs no plugin code here, but takes short locks).

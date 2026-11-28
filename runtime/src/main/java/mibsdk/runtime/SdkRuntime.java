@@ -328,6 +328,11 @@ public final class SdkRuntime {
         }
 
         @Override
+        public void powerDown(String state) {
+            notePowerDown(state);
+        }
+
+        @Override
         public void featuresChanged() {
             SerialExecutor c = control();
             if (c == null) {
@@ -1496,6 +1501,20 @@ public final class SdkRuntime {
                     bootGuard.markCleanShutdown();
                 }
             }
+        } catch (Throwable t) {
+            log.append("ERROR", SOURCE, "cannot record the clean shutdown: " + describe(t));
+        }
+    }
+
+    /**
+     * The power manager reports standby or off: a clean shutdown, whatever the ignition did this run (an
+     * ignition-off wake-up never sees an ignition on, so {@link #noteIgnition} alone would leave it unclean).
+     * Logged first, then recorded before returning. Never throws.
+     */
+    private void notePowerDown(String state) {
+        try {
+            log.append("INFO", SOURCE, "power state " + state + ": recording a clean shutdown");
+            bootGuard.markCleanShutdown("power-" + state);
         } catch (Throwable t) {
             log.append("ERROR", SOURCE, "cannot record the clean shutdown: " + describe(t));
         }
