@@ -78,6 +78,15 @@ public final class Fakes {
         public volatile CountDownLatch gate;
         final AtomicInteger featuresChanged = new AtomicInteger();
 
+        /** States passed to {@link #powerDown}, in order. */
+        public final List<String> powerDowns = Collections.synchronizedList(new ArrayList<>());
+
+        @Override
+        public void powerDown(String state) {
+            threads.add(Thread.currentThread().getName());
+            powerDowns.add(state);
+        }
+
         @Override
         public void publish(Object apiEvent) {
             threads.add(Thread.currentThread().getName());

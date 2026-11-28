@@ -125,6 +125,11 @@ public final class FakePlatform implements PlatformAdapter {
         }
     }
 
+    /** Simulates the power manager reporting standby or off: {@link PlatformHost#powerDown}. */
+    public void powerDown(String state) {
+        host().powerDown(state);
+    }
+
     /** Simulates the ignition changing; publishes {@link IgnitionChanged}. */
     public void setIgnition(boolean on) {
         host().publish(new IgnitionChanged(on));

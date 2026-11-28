@@ -209,4 +209,72 @@ class IgnitionBridgeTest {
         gate.countDown();
         assertEquals(Arrays.asList(true, false, true), published());
     }
+
+    // ---- power state: a change into standby/off calls host.powerDown on the pump ----
+
+    private static final int ON_STATE = 1;
+    private static final int STANDBY = 2;
+    private static final int OFF = 3;
+
+    /** A bridge with real-looking power states (the desktop stubs read 0 for every one). */
+    private IgnitionBridge powerBridge() {
+        IgnitionBridge b = new IgnitionBridge(pump, new int[] {OFF, STANDBY},
+                new String[] {"POWERSTATE_OFF", "POWERSTATE_STANDBY"});
+        b.attach(Fakes.fake(DSIPowerManagement.class, new Recorder()));
+        return b;
+    }
+
+    private static void power(IgnitionBridge b, int state, int flag) {
+        ((DSIPowerManagementListener) b.listener()).updatePowerManagementState(state, 0, flag);
+    }
+
+    @Test
+    void changeIntoStandbyCallsPowerDownOnThePump() throws Exception {
+        IgnitionBridge b = powerBridge();
+        power(b, ON_STATE, VALID);
+        power(b, ON_STATE, VALID); // a repeat
+        assertTrue(pump.awaitIdle(2000));
+        assertEquals(Arrays.asList(), host.powerDowns);
+        power(b, STANDBY, VALID);
+        assertTrue(pump.awaitIdle(2000));
+        assertEquals(Arrays.asList("standby(2)"), host.powerDowns);
+        assertEquals("mibsdk-hqc-events", host.threads.get(host.threads.size() - 1), "on the pump, not the stock thread");
+        power(b, OFF, VALID);
+        assertTrue(pump.awaitIdle(2000));
+        assertEquals("off(3)", host.powerDowns.get(host.powerDowns.size() - 1), "standby then off: off is a change");
+    }
+
+    /** As with the ignition: a run that starts in standby (and may crash-loop there) is not marked clean by it. */
+    @Test
+    void theFirstPowerStateIsNotAChange() throws Exception {
+        IgnitionBridge b = powerBridge();
+        power(b, STANDBY, VALID);
+        assertTrue(pump.awaitIdle(2000));
+        assertEquals(Arrays.asList(), host.powerDowns);
+        power(b, ON_STATE, VALID);
+        power(b, STANDBY, VALID);
+        assertTrue(pump.awaitIdle(2000));
+        assertEquals(Arrays.asList("standby(2)"), host.powerDowns);
+    }
+
+    @Test
+    void invalidPowerStatesAndOtherCallbacksAreIgnored() throws Exception {
+        IgnitionBridge b = powerBridge();
+        power(b, ON_STATE, VALID);
+        power(b, STANDBY, INVALID);
+        ((DSIPowerManagementListener) b.listener()).updatePowerManagementStateRight(STANDBY, 0, VALID);
+        ((DSIPowerManagementListener) b.listener()).updateLastOn(STANDBY, VALID);
+        assertTrue(pump.awaitIdle(2000));
+        assertEquals(Arrays.asList(), host.powerDowns);
+    }
+
+    /** The desktop stubs read 0 for every POWERSTATE_*: ambiguous, so the production bridge does not watch them. */
+    @Test
+    void ambiguousPowerStateConstantsTurnTheWatchOff() throws Exception {
+        power(bridge, 1, VALID);
+        power(bridge, 0, VALID);
+        power(bridge, 2, VALID);
+        assertTrue(pump.awaitIdle(2000));
+        assertEquals(Arrays.asList(), host.powerDowns);
+    }
 }

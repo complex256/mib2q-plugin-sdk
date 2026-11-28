@@ -115,6 +115,11 @@ public final class EventPump {
         host.publish(event);
     }
 
+    /** {@code host.powerDown(state)} on the calling thread: only from a task running on the pump. */
+    public void powerDownFromPump(String state) {
+        host.powerDown(state);
+    }
+
     public synchronized long droppedCount() {
         return dropped;
     }

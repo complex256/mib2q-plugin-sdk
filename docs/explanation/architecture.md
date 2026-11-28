@@ -50,6 +50,8 @@ why a plugin cannot call a stock HMI class even by accident.
    within one power session: the guard keeps a marker, `/ramdisk/mibsdk/power.session`, that a power cycle
    wipes. With the marker missing, the previous run ended with the unit's power (for example a wake-up with the
    ignition off) and is not counted. If the marker cannot be created, every unclean run counts, as before.
+   A run also ends clean when the power manager reports standby or off, or the ignition goes off after it was
+   on. Every change to `boot.state` is logged and appended to `boot.history` next to it.
 5. After the configured delay (30 s by default), the runtime discovers `plugins/*.jar`, validates each
    `plugin.json`, checks grants and enables the plugins in dependency order.
 6. `healthyAfterMs` (60 s) after loading, the boot is marked healthy.

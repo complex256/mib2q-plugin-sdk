@@ -2,6 +2,7 @@ package mibsdk.runtime.health;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Properties;
@@ -54,7 +55,18 @@ import mibsdk.runtime.util.DurableFiles;
  * losing crash-loop protection is worse than a spurious safe mode, which mibpkg can clear. A unit-level reset caused
  * by a plugin (watchdog, kernel panic) also wipes the RAM root and so is not counted; only HMI restarts are.
  * Counts already in {@code boot.state} are never lowered by a power cycle: safe mode still lasts until
- * {@link #reset()}. {@code wrapBoots} is unaffected.
+ * {@link #reset()}. {@code wrapBoots} is unaffected: a wrap crash happens before the runtime creates the marker.
+ *
+ * <p>DSIPowerManagement standby or off ({@link #markCleanShutdown(String)}, from the adapter via the runtime) marks
+ * the run clean at once, whatever the ignition did: that covers ignition-off wake-ups for both counters, and a
+ * standby that keeps the RAM root (the stock power manager may kill the HMI there, and the marker survives). The
+ * power-session marker covers the runs that end with no such signal (power simply cut). Either one is enough for
+ * {@code unhealthyBoots}; only the signal clears {@code wrapBoots}.
+ *
+ * <p>Every mark method reads boot.state again before it changes anything, so a newer file (mibpkg resets it while
+ * the HMI runs) is never overwritten with a stale value. Every change of a key is logged first, in memory
+ * ({@code boot.state <key> <old> -> <new> reason=<why>}), and after the write appended to {@code boot.history}
+ * next to boot.state: persistent and bounded, it keeps the record of wake-ups too short to ship their log.
  *
  * <p>Writes go to a temp file, fsync, rename (as the ledger does); they never throw (logged instead). While the
  * last write failed the guard is {@link #inert()}: it cannot count crashes, and the runtime says so.
@@ -66,6 +78,8 @@ public final class BootGuard {
     static final String LAST_SHUTDOWN_CLEAN = "lastShutdownClean";
     static final String WRAP_BOOTS = "wrapBoots";
     private static final String SOURCE = "mibsdk";
+    static final String HISTORY_FILE = "boot.history";
+    static final int HISTORY_MAX_BYTES = 16384;
     /** Content of the power-session marker; only its existence matters. */
     private static final byte[] POWER_SESSION_TEXT = { 'p', 'o', 'w', 'e', 'r', '\n' };
 
@@ -159,11 +173,12 @@ public final class BootGuard {
      */
     public static boolean countWrapBoot(File bootState, RingLog log) {
         try {
-            State st = load(bootState, log);
+            State before = load(bootState, log);
+            State st = copy(before);
             if (st.wrapBoots < Integer.MAX_VALUE) {
                 st.wrapBoots++;
             }
-            return write(bootState, st, log, DurableFiles.SYSTEM);
+            return write(bootState, before, st, "configurator-wrap", log, DurableFiles.SYSTEM);
         } catch (Throwable t) {
             append(log, "ERROR", "cannot count the wrap boot: " + SdkRuntime.describe(t));
             return false;
@@ -175,15 +190,17 @@ public final class BootGuard {
      * clean until plugins load; true means SAFE MODE.
      */
     public synchronized boolean beginBoot() {
-        read();
+        State before = reread();
+        String reason = lastShutdownClean ? "boot-start" : "boot-start: previous run unclean";
         if (startPowerSession() && !lastShutdownClean) {
             append(log, "INFO", "previous run ended in a power cycle (" + powerSession.getName()
                     + " was missing): not counted as an unhealthy boot");
             lastShutdownClean = true;
+            reason = "boot-start: previous run ended in a power cycle";
         }
         unhealthyBoots = counted(currentState());
         lastShutdownClean = true; // this boot counts only once plugins start loading
-        write();
+        write(before, reason); // always, even unchanged: its result is what inert() reports
         return markerPresent() || unhealthyBoots >= threshold;
     }
 
@@ -194,23 +211,23 @@ public final class BootGuard {
      * the wrap count hands over to the plugin count with no gap in which a crash counts nowhere.
      */
     public synchronized void markPluginsLoading(boolean hmiHealthy) {
-        loadOnce();
+        State before = reread();
         boolean changed = hmiHealthy && clearWrapBoots();
         if (!ignitionOffSeen && lastShutdownClean) {
             lastShutdownClean = false;
             changed = true;
         }
         if (changed) {
-            write();
+            write(before, "plugins-loading");
         }
     }
 
     /** This boot ran long enough with plugins enabled: unhealthyBoots=0. */
     public synchronized void markHealthy() {
-        loadOnce();
+        State before = reread();
         if (unhealthyBoots != 0) {
             unhealthyBoots = 0;
-            write();
+            write(before, "healthy");
         }
     }
 
@@ -219,18 +236,25 @@ public final class BootGuard {
      * already latched (see the class comment).
      */
     public synchronized void markHmiHealthy() {
-        loadOnce();
+        State before = reread();
         if (clearWrapBoots()) {
-            write();
+            write(before, "hmi-healthy");
         }
     }
 
+    /** {@link #markCleanShutdown(String)} for the ignition going off. */
+    public synchronized void markCleanShutdown() {
+        markCleanShutdown("ignition-off");
+    }
+
     /**
-     * The ignition went off: whatever ends this run (usually power-off) is a clean shutdown. Also clears
+     * The unit is shutting down: the ignition went off after it was on, or DSIPowerManagement reported standby or
+     * off ({@code reason} says which, for the log). Whatever ends this run (usually power-off, or the stock power
+     * manager killing the HMI at standby) is a clean shutdown, whatever the ignition did before. Also clears
      * wrapBoots (unless latched).
      */
-    public synchronized void markCleanShutdown() {
-        loadOnce();
+    public synchronized void markCleanShutdown(String reason) {
+        State before = reread();
         ignitionOffSeen = true;
         boolean changed = clearWrapBoots();
         if (!lastShutdownClean) {
@@ -238,7 +262,7 @@ public final class BootGuard {
             changed = true;
         }
         if (changed) {
-            write();
+            write(before, reason);
         }
     }
 
@@ -247,11 +271,12 @@ public final class BootGuard {
      * lastShutdownClean=true, wrapBoots=0.
      */
     public synchronized void reset() {
+        State before = load(bootState, log); // for the change log only: what is written does not depend on it
         loaded = true;
         unhealthyBoots = 0;
         lastShutdownClean = true;
         wrapBoots = 0;
-        write();
+        write(before, "reset");
     }
 
     /** True if the configurator passes everything through until {@link #reset()} (wrapBoots reached threshold). */
@@ -344,6 +369,23 @@ public final class BootGuard {
         return DurableFiles.tmpFile(bootState);
     }
 
+    /**
+     * Reads boot.state again (every mark method does, before it changes anything): another writer, such as mibpkg
+     * resetting the file while the HMI runs, must never be overwritten by a stale value held here. Returns it.
+     */
+    private State reread() {
+        read();
+        return currentState();
+    }
+
+    private static State copy(State s) {
+        State c = new State();
+        c.unhealthyBoots = s.unhealthyBoots;
+        c.lastShutdownClean = s.lastShutdownClean;
+        c.wrapBoots = s.wrapBoots;
+        return c;
+    }
+
     private void loadOnce() {
         if (!loaded) {
             read();
@@ -403,8 +445,122 @@ public final class BootGuard {
         }
     }
 
-    private void write() {
-        writeFailed = !write(bootState, currentState(), log, fileOps);
+    /** Writes the fields; {@code before} is what boot.state held when this change was decided (for the log). */
+    private void write(State before, String reason) {
+        writeFailed = !write(bootState, before, currentState(), reason, log, fileOps);
+    }
+
+    /**
+     * Logs each changed key ({@code boot.state <key> <old> -> <new> reason=<reason>}) first, in memory, so the line
+     * exists even if the write or the unit dies; then writes {@code st}; then appends the same changes to
+     * {@code boot.history} (see {@link #journal}), after the write so a shutdown never waits on it. False if the
+     * write failed (logged).
+     */
+    private static boolean write(File bootState, State before, State st, String reason, RingLog log,
+            DurableFiles.Ops ops) {
+        String changes = changes(before, st, reason);
+        if (changes.length() > 0) {
+            int from = 0;
+            for (int nl = changes.indexOf('\n'); nl >= 0; nl = changes.indexOf('\n', from)) {
+                append(log, "INFO", "boot.state " + changes.substring(from, nl));
+                from = nl + 1;
+            }
+        }
+        boolean ok = write(bootState, st, log, ops);
+        if (changes.length() > 0) {
+            journal(bootState, changes, ok, log);
+        }
+        return ok;
+    }
+
+    /** One line per changed key: {@code <key> <old> -> <new> reason=<reason>\n}; empty if nothing changed. */
+    static String changes(State before, State after, String reason) {
+        StringBuffer b = new StringBuffer();
+        if (before.unhealthyBoots != after.unhealthyBoots) {
+            b.append(UNHEALTHY_BOOTS).append(' ').append(before.unhealthyBoots).append(" -> ")
+                    .append(after.unhealthyBoots).append(" reason=").append(reason).append('\n');
+        }
+        if (before.wrapBoots != after.wrapBoots) {
+            b.append(WRAP_BOOTS).append(' ').append(before.wrapBoots).append(" -> ").append(after.wrapBoots)
+                    .append(" reason=").append(reason).append('\n');
+        }
+        if (before.lastShutdownClean != after.lastShutdownClean) {
+            b.append(LAST_SHUTDOWN_CLEAN).append(' ').append(before.lastShutdownClean).append(" -> ")
+                    .append(after.lastShutdownClean).append(" reason=").append(reason).append('\n');
+        }
+        return b.toString();
+    }
+
+    /**
+     * Appends {@code changes} to {@code boot.history} next to boot.state, each line prefixed with the wall clock
+     * ({@code t=<ms since 1970>}, as the unit's clock had it) and suffixed {@code write=failed} if the write
+     * failed. Persistent, unlike the log in /tmp: a wake-up too short to ship its log still leaves these lines.
+     * Bounded: past {@link #HISTORY_MAX_BYTES} the file is rewritten with its newest half. Never throws.
+     */
+    private static void journal(File bootState, String changes, boolean written, RingLog log) {
+        File f = historyFile(bootState);
+        try {
+            StringBuffer b = new StringBuffer();
+            String t = "t=" + System.currentTimeMillis() + " ";
+            int from = 0;
+            for (int nl = changes.indexOf('\n'); nl >= 0; nl = changes.indexOf('\n', from)) {
+                b.append(t).append(changes.substring(from, nl)).append(written ? "" : " write=failed").append('\n');
+                from = nl + 1;
+            }
+            byte[] add = b.toString().getBytes("ISO-8859-1");
+            if (f.length() + add.length > HISTORY_MAX_BYTES) {
+                byte[] old = readAll(f);
+                int keep = old.length - Math.min(old.length, HISTORY_MAX_BYTES / 2);
+                while (keep > 0 && keep < old.length && old[keep - 1] != '\n') {
+                    keep++; // start at a line
+                }
+                byte[] text = new byte[old.length - keep + add.length];
+                System.arraycopy(old, keep, text, 0, old.length - keep);
+                System.arraycopy(add, 0, text, old.length - keep, add.length);
+                DurableFiles.replace(f, text);
+                return;
+            }
+            FileOutputStream out = new FileOutputStream(f, true);
+            try {
+                out.write(add);
+                out.getFD().sync();
+            } finally {
+                out.close();
+            }
+        } catch (Throwable e) {
+            append(log, "WARN", "cannot append to " + f.getName() + ": " + SdkRuntime.describe(e));
+        }
+    }
+
+    /** {@code boot.history}, the change journal next to {@code bootState}. */
+    public static File historyFile(File bootState) {
+        return new File(bootState.getAbsoluteFile().getParentFile(), HISTORY_FILE);
+    }
+
+    private static byte[] readAll(File f) throws IOException {
+        if (!f.isFile()) {
+            return new byte[0];
+        }
+        InputStream in = new FileInputStream(f);
+        try {
+            byte[] b = new byte[(int) f.length()];
+            int n = 0;
+            while (n < b.length) {
+                int r = in.read(b, n, b.length - n);
+                if (r < 0) {
+                    break;
+                }
+                n += r;
+            }
+            if (n == b.length) {
+                return b;
+            }
+            byte[] c = new byte[n];
+            System.arraycopy(b, 0, c, 0, n);
+            return c;
+        } finally {
+            in.close();
+        }
     }
 
     /** False if it failed (logged). */

@@ -14,6 +14,16 @@ Bench builds carried a `+bench.N` tag and are not releases.
   marker missing at boot, the previous run is not counted. HMI restarts within one power session still count, so a
   crash loop still enters safe mode after three. If `/ramdisk` is missing or not writable, every unclean run counts,
   as before.
+- **A wake-up ended by the power manager is a clean run, for both boot counters.** When DSIPowerManagement reports
+  a change into standby or off, the runtime records the shutdown as clean at once, whatever the ignition did. Before,
+  only an ignition off after an ignition on counted, so short ignition-off wake-ups raised `wrapBoots` until hooking
+  turned off (`wrapping=off reason=wrap-boots n=3`). The first power state of a run is not a change, so a crash loop
+  that starts in standby is still counted.
+- Every change to `boot.state` is logged (`boot.state <key> <old> -> <new> reason=<why>`) before it is written, and
+  appended to `/mnt/persist/mibsdk/boot.history` (bounded, 16 KiB), which survives the power cycles that wipe
+  `/tmp/mibsdk.log`.
+- The boot guard reads `boot.state` again before every write, so a reset by mibpkg while the HMI runs is no longer
+  overwritten with the old counts.
 
 ## 0.9.0 — 2026-11-18
 

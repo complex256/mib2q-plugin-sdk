@@ -1,5 +1,6 @@
 package mibsdk.adapter.hqc.bridge;
 
+import mibsdk.adapter.hqc.boot.SdkGlobals;
 import mibsdk.adapter.hqc.dsi.DsiConstants;
 import mibsdk.adapter.hqc.dsi.EventPump;
 import mibsdk.adapter.hqc.dsi.RawServices;
@@ -23,6 +24,15 @@ import org.dsi.ifc.powermanagement.DSIPowerManagementListener;
  * ends at the next ignition on). The runtime records a clean shutdown only for an off that follows an on. After
  * that, only changes are published: off, on, off gives {@code false}, {@code true}, {@code false}; a repeated
  * value gives nothing. Updates whose flag is not {@code ATTRVALIDFLAG_VALID} are ignored.
+ *
+ * <p>Power state, from the same listener's {@code updatePowerManagementState(state, powerEvent, validFlag)}: a valid
+ * change into a down state ({@link #DOWN_STATES}: off or one of the standbys) calls
+ * {@link mibsdk.platform.PlatformHost#powerDown} on the pump thread, so the runtime marks the run clean whatever the
+ * ignition did (an ignition-off wake-up has no on to follow). The first state of the run is not a change, as with
+ * the ignition: a unit that starts in standby and crash-loops there must still be counted. The callback thread only
+ * compares ints and bumps a counter; back-to-back down changes coalesce into one call naming the latest. The state
+ * values are read at run time ({@link DsiConstants}); if they cannot be read, or a down state equals
+ * {@code POWERSTATE_ON}, this part is off (logged).
  */
 public final class IgnitionBridge {
 
@@ -31,6 +41,13 @@ public final class IgnitionBridge {
     private static final int ON = 1;
     private static final int OFF = 2;
     static final int MAX_REPLAY = 16;
+    private static final String PM = "org.dsi.ifc.powermanagement.DSIPowerManagement";
+    private static final String POWER_STATE = "updatePowerManagementState";
+    /** Power states that mean the unit is going down. */
+    static final String[] DOWN_STATES = {
+        "POWERSTATE_OFF", "POWERSTATE_STANDBY", "POWERSTATE_STANDBY_RESTRICTED", "POWERSTATE_STANDBY_PWR_SAVE"
+    };
+    private static final int UNSET = Integer.MIN_VALUE;
 
     private final EventPump pump;
     private final int validFlag;
@@ -48,8 +65,30 @@ public final class IgnitionBridge {
             drain();
         }
     };
+    private final int[] downValues; // parallel to downNames; empty: power state not watched
+    private final String[] downNames;
+    private int cbPower = UNSET; // callback thread only: the last valid power state
+    private volatile int downIndex; // callback-written before downs: the latest down state
+    private volatile int downs; // callback-written: changes into a down state so far
+    private int downsHandled; // pump thread only
+    private final Runnable applyPower = new Runnable() {
+        public void run() {
+            drainPower();
+        }
+    };
 
     public IgnitionBridge(EventPump pump) {
+        this(pump, resolveDownStates());
+    }
+
+    /** Tests: {@code down[0]} the down-state values, {@code down[1]} their names. */
+    IgnitionBridge(EventPump pump, int[] downValues, String[] downNames) {
+        this(pump, new Object[] {downValues, downNames});
+    }
+
+    private IgnitionBridge(EventPump pump, Object[] down) {
+        this.downValues = (int[]) down[0];
+        this.downNames = (String[]) down[1];
         this.pump = pump;
         this.validFlag = DsiConstants.get("org.dsi.ifc.base.DSIListener", "ATTRVALIDFLAG_VALID");
         this.listener = new BridgeListener() {
@@ -67,6 +106,25 @@ public final class IgnitionBridge {
                     }
                     cbLast = v;
                     IgnitionBridge.this.pump.signal(apply);
+                }
+            }
+
+            void onUpdate(String method, int state, int powerEvent, int flag) {
+                if (flag != validFlag || !POWER_STATE.equals(method) || state == cbPower) {
+                    return;
+                }
+                int prev = cbPower;
+                cbPower = state;
+                if (prev == UNSET) {
+                    return; // the first state of the run is not a change
+                }
+                for (int i = 0; i < downValues.length; i++) {
+                    if (downValues[i] == state) {
+                        downIndex = i;
+                        downs = downs + 1; // single writer; after downIndex
+                        IgnitionBridge.this.pump.signal(applyPower);
+                        return;
+                    }
                 }
             }
         }.newProxy(DSIPowerManagementListener.class);
@@ -87,6 +145,41 @@ public final class IgnitionBridge {
             observe(k % 2 == 0 ? v0 : !v0);
         }
         replayed = last;
+    }
+
+    /** Pump thread: one {@code powerDown} per batch of new down changes, naming the latest. */
+    private void drainPower() {
+        int n = downs; // volatile read first: downIndex is visible
+        if (n == downsHandled) {
+            return;
+        }
+        downsHandled = n;
+        int i = downIndex;
+        String name = downNames[i].substring("POWERSTATE_".length()).toLowerCase();
+        pump.powerDownFromPump(name + "(" + downValues[i] + ")");
+    }
+
+    /**
+     * {int[] values, String[] names} of {@link #DOWN_STATES} read from the loaded class. Empty (logged) if a value is
+     * unreadable or two of them, or one and {@code POWERSTATE_ON}, coincide (the desktop stubs read 0 for all).
+     */
+    private static Object[] resolveDownStates() {
+        int on = DsiConstants.get(PM, "POWERSTATE_ON");
+        int[] v = new int[DOWN_STATES.length];
+        boolean ok = on != -1;
+        for (int i = 0; i < v.length && ok; i++) {
+            v[i] = DsiConstants.get(PM, DOWN_STATES[i]);
+            ok = v[i] != -1 && v[i] != on;
+            for (int j = 0; j < i && ok; j++) {
+                ok = v[j] != v[i];
+            }
+        }
+        if (!ok) {
+            SdkGlobals.LOG.append("WARN", "mibsdk.hqc", "power states unreadable or ambiguous: standby/off is not"
+                    + " watched (a clean shutdown needs the ignition to go off after it was on)");
+            return new Object[] {new int[0], new String[0]};
+        }
+        return new Object[] {v, DOWN_STATES.clone()};
     }
 
     /** Pump thread: the state machine described above. */

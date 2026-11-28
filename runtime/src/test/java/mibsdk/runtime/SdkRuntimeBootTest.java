@@ -549,6 +549,23 @@ class SdkRuntimeBootTest {
         assertEquals("0", bootState().getProperty("unhealthyBoots"), "the HMI itself survived: no crash to count");
     }
 
+    /** 11-27: an ignition-off wake-up ended by the power manager (no IgnitionChanged at all) is a clean run. */
+    @Test
+    void powerDownMarksTheRunCleanWithoutIgnition() throws Exception {
+        plugin("hello");
+        write(new File(persist(), "boot.state"), "unhealthyBoots=1\nlastShutdownClean=true\nwrapBoots=2\n");
+        samePowerSession();
+        start("plugin.start.delay.ms=0\nhealthy.after.ms=60000\nheap.low.bytes=0\n");
+        assertEquals("false", bootState().getProperty("lastShutdownClean"), "plugins loaded: armed");
+        fake.powerDown("standby(2)");
+        Properties p = bootState(); // recorded before powerDown returned
+        assertEquals("true", p.getProperty("lastShutdownClean"));
+        assertEquals("0", p.getProperty("wrapBoots"));
+        assertEquals("1", p.getProperty("unhealthyBoots"), "earlier crashes are kept");
+        assertTrue(logContains("power state standby(2): recording a clean shutdown"), rt.log().snapshot().toString());
+        assertTrue(logContains("boot.state wrapBoots 2 -> 0 reason=power-standby(2)"), rt.log().snapshot().toString());
+    }
+
     /** 11-27: the previous run loaded plugins and lost power (no ignition-on): the RAM root is fresh, not counted. */
     @Test
     void firstStartAfterAPowerCycleDoesNotCountThePreviousRun() throws Exception {
