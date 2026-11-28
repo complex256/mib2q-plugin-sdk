@@ -13,6 +13,7 @@ import java.util.concurrent.CountDownLatch;
 import mibsdk.adapter.hqc.Fakes.Recorder;
 import mibsdk.adapter.hqc.Fakes.RecordingHost;
 import mibsdk.adapter.hqc.Fakes;
+import mibsdk.adapter.hqc.boot.SdkGlobals;
 import mibsdk.adapter.hqc.dsi.DsiConstants;
 import mibsdk.adapter.hqc.dsi.EventPump;
 import mibsdk.adapter.hqc.dsi.RawServices;
@@ -274,6 +275,55 @@ class IgnitionBridgeTest {
         power(bridge, 1, VALID);
         power(bridge, 0, VALID);
         power(bridge, 2, VALID);
+        assertTrue(pump.awaitIdle(2000));
+        assertEquals(Arrays.asList(), host.powerDowns);
+    }
+    private static int logged(String text) {
+        int n = 0;
+        for (String line : SdkGlobals.LOG.snapshot()) {
+            if (line.contains(text)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** Observability: the car log must show whether DSIPowerManagement sends the current state on registration. */
+    @Test
+    void theInitialPowerStateIsLoggedOnceOnThePumpAndIsNotAChange() throws Exception {
+        int before = logged("power state initial standby(2)");
+        int other = logged("power state initial state(1)");
+        IgnitionBridge b = powerBridge();
+        power(b, STANDBY, VALID);
+        power(b, ON_STATE, VALID); // later states are not "initial"
+        power(b, ON_STATE, VALID);
+        assertTrue(pump.awaitIdle(2000));
+        assertEquals(before + 1, logged("power state initial standby(2)"));
+        assertEquals(other, logged("power state initial state(1)"));
+        assertEquals(Arrays.asList(), host.powerDowns, "an initial standby is not a change");
+    }
+
+    /**
+     * No initial delivery (the service sends changes only): a first state long after attach is the first real
+     * change, so the first standby of the run is not swallowed.
+     */
+    @Test
+    void aFirstPowerStateLongAfterAttachIsTheFirstChange() throws Exception {
+        int before = logged("power state first change standby(2)");
+        IgnitionBridge b = powerBridge();
+        b.attachedAgo(IgnitionBridge.INITIAL_WINDOW_MS + 1000);
+        power(b, STANDBY, VALID);
+        assertTrue(pump.awaitIdle(2000));
+        assertEquals(Arrays.asList("standby(2)"), host.powerDowns);
+        assertEquals(before + 1, logged("power state first change standby(2)"));
+    }
+
+    /** A first state inside the window is the initial delivery, however close to the end of it. */
+    @Test
+    void aFirstPowerStateInsideTheWindowIsInitial() throws Exception {
+        IgnitionBridge b = powerBridge();
+        b.attachedAgo(IgnitionBridge.INITIAL_WINDOW_MS - 2000);
+        power(b, OFF, VALID);
         assertTrue(pump.awaitIdle(2000));
         assertEquals(Arrays.asList(), host.powerDowns);
     }

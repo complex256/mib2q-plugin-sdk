@@ -12,15 +12,20 @@ import mibsdk.runtime.util.DurableFiles;
 /**
  * Persisted crash counter that decides safe mode.
  *
- * <p>File ({@code boot.state}, properties, exactly these three lines, no comment and no wall-clock value):
+ * <p>File ({@code boot.state}, properties, exactly these four lines, no comment and no wall-clock value):
  * <pre>
  * unhealthyBoots=&lt;n&gt;
  * lastShutdownClean=&lt;true|false&gt;
  * wrapBoots=&lt;n&gt;
+ * ignitionOn=&lt;true|false&gt;
  * </pre>
  * This class is the single owner of the format ({@link #reset()} content is
- * {@code unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\n}). A file without {@code wrapBoots} (written
- * before the key existed) reads as {@code wrapBoots=0}; unknown keys are ignored.
+ * {@code unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\nignitionOn=false\n}). A file without
+ * {@code wrapBoots} (written before the key existed) reads as {@code wrapBoots=0}; a file without
+ * {@code ignitionOn} reads as {@code true} (the run may have seen the ignition on: it is counted, never
+ * forgiven); unknown keys are ignored. {@code ignitionOn} is whether the run that last wrote the file saw KL15
+ * on ({@link #markIgnitionOn}); {@link #beginBoot} clears it for the new run in the same write that records the
+ * previous one.
  *
  * <p>Only a boot that started loading plugins can count (spec: restarts "with plugins enabled"). A boot is
  * unhealthy if, after {@link #markPluginsLoading} (the start of the plugin load), it neither became healthy
@@ -28,8 +33,10 @@ import mibsdk.runtime.util.DurableFiles;
  * ({@link #markCleanShutdown}). {@link #beginBoot} counts the previous boot (increments {@code unhealthyBoots}
  * unless {@code lastShutdownClean}) and records this one as clean: a safe-mode boot, an adapter failure or a
  * restart during the plugin-start delay never counts. Safe mode when the count reaches the threshold or the
- * {@code SAFE_MODE} marker exists. A missing, unreadable or malformed file reads as a fresh unit (0, clean).
- * Safe mode loads no plugins, so it never lowers the count: it lasts until {@link #reset()}.
+ * {@code SAFE_MODE} marker exists. At {@link #beginBoot} a missing, unreadable or malformed file reads as a fresh
+ * unit (0, clean); later, while the runtime is up, a read that fails or finds a malformed value keeps the counts
+ * held in memory (logged), so one bad read can never erase a count or a latch. Safe mode loads no plugins, so it
+ * never lowers the count: it lasts until {@link #reset()}.
  *
  * <p>{@code wrapBoots} covers what {@code unhealthyBoots} cannot see: a crash between the configurator wrapping
  * the DSI services (at LSD start) and the plugin load (pluginStartDelayMs later), e.g. in a proxy, a trace proxy
@@ -42,29 +49,37 @@ import mibsdk.runtime.util.DurableFiles;
  * it latches like safe mode: a pass-through boot that runs fine proves nothing about wrapping, so only
  * {@link #reset()} (mibsdk-dev safe-mode off) clears it.
  *
- * <p>Power cycles are not crashes. The unit can wake with the ignition off (KL15 never on, so no
- * {@link #markCleanShutdown}) and power down again within a minute or two: before this, each such wake-up that got as
- * far as {@link #markPluginsLoading} counted as an unhealthy boot, and three of them tripped safe mode. The guard
- * therefore keeps a power-session marker ({@code power.session} under the RAM root, {@code /ramdisk/mibsdk} on the
- * unit, a tmpfs that a power cycle wipes). {@link #beginBoot} creates it (temp file, rename: never seen half
- * written). If it was missing, this is the first runtime boot since the unit powered up, so the previous run ended
- * with the power, not a crash: it is not counted. If it was there (or its temp file was: an earlier boot of this
- * power session died while creating it), the HMI restarted within one power session and the previous run counts as
- * before, so a real HMI crash loop still trips safe mode. Fallback, when the marker cannot be created (RAM root
- * missing or unwritable, or no marker configured): every unclean run counts, exactly as before the marker existed;
- * losing crash-loop protection is worse than a spurious safe mode, which mibpkg can clear. A unit-level reset caused
- * by a plugin (watchdog, kernel panic) also wipes the RAM root and so is not counted; only HMI restarts are.
- * Counts already in {@code boot.state} are never lowered by a power cycle: safe mode still lasts until
- * {@link #reset()}. {@code wrapBoots} is unaffected: a wrap crash happens before the runtime creates the marker.
+ * <p>Ignition-off wake-ups are not crashes. The unit can wake with the ignition off (KL15 never on, so no
+ * {@link #markCleanShutdown}) and power down again within a minute or two: before this, each such wake-up that got
+ * as far as {@link #markPluginsLoading} counted as an unhealthy boot, and three of them tripped safe mode. A run
+ * that never saw KL15 on is forgiven when the unit powered up since, and only then. Two facts decide it:
+ * <ul>
+ * <li>{@code ignitionOn} in boot.state ({@link #markIgnitionOn}, written once per run, on persistent storage):
+ * whether KL15 was on at any time during the run. It must survive a unit reset, so it is not kept in RAM.
+ * <li>the power-session marker ({@code power.session} under the RAM root, {@code /ramdisk/mibsdk} on the unit, a
+ * tmpfs that a unit reset or power cycle wipes), which {@link #beginBoot} creates (temp file, rename: never seen
+ * half written). Missing: the unit powered up since the previous run, so that run ended with the unit, not with an
+ * HMI restart. Present (or its temp file): the HMI restarted in the same power session.
+ * </ul>
+ * {@link #beginBoot} forgives an unclean previous run only if the marker was missing <em>and</em>
+ * {@code ignitionOn=false}. Anything else counts, as before the marker existed: an HMI restart (marker present),
+ * and a unit reset after the ignition was on, because on the bench a J9 crash ({@code slay -s11 j9}) resets the
+ * whole unit and wipes the RAM root, so that is how a real crash loop looks while driving. Fallback, when the
+ * marker cannot be created (RAM root missing or unwritable, or no marker configured): every unclean run counts;
+ * losing crash-loop protection is worse than a spurious safe mode, which mibpkg can clear. Counts already in
+ * {@code boot.state} are never lowered by a power cycle: safe mode still lasts until {@link #reset()}.
+ * {@code wrapBoots} is unaffected: a wrap crash happens before the runtime creates the marker.
  *
  * <p>DSIPowerManagement standby or off ({@link #markCleanShutdown(String)}, from the adapter via the runtime) marks
  * the run clean at once, whatever the ignition did: that covers ignition-off wake-ups for both counters, and a
  * standby that keeps the RAM root (the stock power manager may kill the HMI there, and the marker survives). The
- * power-session marker covers the runs that end with no such signal (power simply cut). Either one is enough for
- * {@code unhealthyBoots}; only the signal clears {@code wrapBoots}.
+ * marker plus {@code ignitionOn=false} cover the ignition-off runs that end with no such signal (power simply cut).
+ * Either one is enough for {@code unhealthyBoots}; only the signal clears {@code wrapBoots}.
  *
  * <p>Every mark method reads boot.state again before it changes anything, so a newer file (mibpkg resets it while
- * the HMI runs) is never overwritten with a stale value. Every change of a key is logged first, in memory
+ * the HMI runs) is never overwritten with a stale value. A cleanly read file wins (a missing file is a reset); a
+ * file that cannot be read, or holds a malformed count, or none of the keys (a writer caught mid-write) does not:
+ * the in-memory state is kept and a WARN is logged. Every change of a key is logged first, in memory
  * ({@code boot.state <key> <old> -> <new> reason=<why>}), and after the write appended to {@code boot.history}
  * next to boot.state: persistent and bounded, it keeps the record of wake-ups too short to ship their log.
  *
@@ -77,6 +92,7 @@ public final class BootGuard {
     static final String UNHEALTHY_BOOTS = "unhealthyBoots";
     static final String LAST_SHUTDOWN_CLEAN = "lastShutdownClean";
     static final String WRAP_BOOTS = "wrapBoots";
+    static final String IGNITION_ON = "ignitionOn";
     private static final String SOURCE = "mibsdk";
     static final String HISTORY_FILE = "boot.history";
     static final int HISTORY_MAX_BYTES = 16384;
@@ -88,6 +104,8 @@ public final class BootGuard {
         public int unhealthyBoots;
         boolean lastShutdownClean = true; // nothing before: a fresh unit
         public int wrapBoots;
+        boolean ignitionOn; // a fresh unit: no run before. A file without the key reads true, see load()
+        boolean readOk = true; // false: the file could not be read, or held a malformed value or no known key
     }
 
     private final File bootState;
@@ -98,6 +116,7 @@ public final class BootGuard {
     private int unhealthyBoots; // guarded by this
     private boolean lastShutdownClean; // guarded by this
     private int wrapBoots; // guarded by this
+    private boolean ignitionOn; // guarded by this; this run saw KL15 on (persisted: it must survive a unit reset)
     private boolean ignitionOffSeen; // guarded by this; in memory only: this run saw IgnitionChanged(false)
     private boolean loaded; // guarded by this; the mark methods never write state they have not read
     private boolean writeFailed; // guarded by this; the last write of boot.state failed
@@ -132,8 +151,8 @@ public final class BootGuard {
     }
 
     /**
-     * As {@link #wouldEnterSafeMode(File, File, int)}, also predicting {@link #beginBoot}'s power-cycle check: with
-     * the marker missing and creatable, the previous run is not counted. Read-only, so it runs before beginBoot
+     * As {@link #wouldEnterSafeMode(File, File, int)}, also predicting {@link #beginBoot}'s forgiveness rule: with
+     * the marker missing and creatable and the ignition never on in the previous run, that run is not counted. Read-only, so it runs before beginBoot
      * creates the marker. Never throws.
      */
     public static boolean wouldEnterSafeMode(File bootState, File safeModeMarker, File powerSession, int threshold) {
@@ -142,8 +161,8 @@ public final class BootGuard {
                 return true;
             }
             State st = load(bootState, null);
-            if (powerSession != null && !sessionMarked(powerSession) && creatable(powerSession)) {
-                st.lastShutdownClean = true; // a power cycle: beginBoot will not count the previous run
+            if (powerSession != null && !sessionMarked(powerSession) && creatable(powerSession) && !st.ignitionOn) {
+                st.lastShutdownClean = true; // an ignition-off wake-up that ended with the unit: not counted
             }
             return counted(st) >= threshold;
         } catch (Throwable t) {
@@ -186,20 +205,29 @@ public final class BootGuard {
     }
 
     /**
-     * Counts the previous boot (unless the unit power-cycled since: see the class comment) and records this one as
-     * clean until plugins load; true means SAFE MODE.
+     * Counts the previous boot (unless the unit powered up since and the ignition never came on in that run: see
+     * the class comment) and records this one as clean, ignition not yet seen, until plugins load; true means SAFE
+     * MODE.
      */
     public synchronized boolean beginBoot() {
         State before = reread();
         String reason = lastShutdownClean ? "boot-start" : "boot-start: previous run unclean";
-        if (startPowerSession() && !lastShutdownClean) {
-            append(log, "INFO", "previous run ended in a power cycle (" + powerSession.getName()
-                    + " was missing): not counted as an unhealthy boot");
-            lastShutdownClean = true;
-            reason = "boot-start: previous run ended in a power cycle";
+        boolean unitPoweredUp = startPowerSession();
+        if (unitPoweredUp && !lastShutdownClean) {
+            if (!ignitionOn) {
+                append(log, "INFO", "previous run ended with the unit (" + powerSession.getName()
+                        + " was missing) and the ignition never came on: not counted as an unhealthy boot");
+                lastShutdownClean = true;
+                reason = "boot-start: previous run ended with the unit, ignition never on";
+            } else {
+                append(log, "INFO", "previous run ended with a unit reset or power cycle (" + powerSession.getName()
+                        + " was missing) but the ignition had been on: counted as an unhealthy boot");
+                reason = "boot-start: previous run unclean, unit reset after ignition on";
+            }
         }
         unhealthyBoots = counted(currentState());
         lastShutdownClean = true; // this boot counts only once plugins start loading
+        ignitionOn = false; // this run has not seen KL15 on yet
         write(before, reason); // always, even unchanged: its result is what inert() reports
         return markerPresent() || unhealthyBoots >= threshold;
     }
@@ -228,6 +256,19 @@ public final class BootGuard {
         if (unhealthyBoots != 0) {
             unhealthyBoots = 0;
             write(before, "healthy");
+        }
+    }
+
+    /**
+     * KL15 is on (any observation of it on, the first value of the run included): {@code ignitionOn=true}, written
+     * once per run, in persistent storage, so the next {@link #beginBoot} counts this run even if a unit reset
+     * wipes the power-session marker. A crash after this point always counts.
+     */
+    public synchronized void markIgnitionOn() {
+        State before = reread();
+        if (!ignitionOn) {
+            ignitionOn = true;
+            write(before, "ignition-on");
         }
     }
 
@@ -276,6 +317,7 @@ public final class BootGuard {
         unhealthyBoots = 0;
         lastShutdownClean = true;
         wrapBoots = 0;
+        ignitionOn = false;
         write(before, "reset");
     }
 
@@ -362,6 +404,7 @@ public final class BootGuard {
         st.unhealthyBoots = unhealthyBoots;
         st.lastShutdownClean = lastShutdownClean;
         st.wrapBoots = wrapBoots;
+        st.ignitionOn = ignitionOn;
         return st;
     }
 
@@ -372,9 +415,21 @@ public final class BootGuard {
     /**
      * Reads boot.state again (every mark method does, before it changes anything): another writer, such as mibpkg
      * resetting the file while the HMI runs, must never be overwritten by a stale value held here. Returns it.
+     *
+     * <p>A cleanly read file wins, a missing one included (mibpkg reset). One that could not be read, or holds a
+     * malformed value, does not: adopting it would read as 0 / clean / 0, and the next write would erase a count or
+     * the wrap latch. The state already held stays (logged). The very first read of the run has none, and adopts
+     * what it got, as before.
      */
     private State reread() {
-        read();
+        State st = load(bootState, log);
+        if (st.readOk || !loaded) {
+            adopt(st);
+        } else {
+            append(log, "WARN", bootState.getName() + " could not be read cleanly: keeping the counts held in memory"
+                    + " (unhealthyBoots=" + unhealthyBoots + " lastShutdownClean=" + lastShutdownClean
+                    + " wrapBoots=" + wrapBoots + ")");
+        }
         return currentState();
     }
 
@@ -383,6 +438,7 @@ public final class BootGuard {
         c.unhealthyBoots = s.unhealthyBoots;
         c.lastShutdownClean = s.lastShutdownClean;
         c.wrapBoots = s.wrapBoots;
+        c.ignitionOn = s.ignitionOn;
         return c;
     }
 
@@ -393,11 +449,15 @@ public final class BootGuard {
     }
 
     private void read() {
+        adopt(load(bootState, log));
+    }
+
+    private void adopt(State st) {
         loaded = true;
-        State st = load(bootState, log);
         unhealthyBoots = st.unhealthyBoots;
         lastShutdownClean = st.lastShutdownClean;
         wrapBoots = st.wrapBoots;
+        ignitionOn = st.ignitionOn;
     }
 
     private static State load(File bootState, RingLog log) {
@@ -416,6 +476,7 @@ public final class BootGuard {
             p.load(in);
         } catch (Throwable t) {
             append(log, "WARN", f.getName() + " unreadable, treated as fresh: " + SdkRuntime.describe(t));
+            st.readOk = false;
             return st;
         } finally {
             if (in != null) {
@@ -426,21 +487,28 @@ public final class BootGuard {
                 }
             }
         }
-        st.unhealthyBoots = count(p, UNHEALTHY_BOOTS, bootState, log);
+        st.unhealthyBoots = count(p, UNHEALTHY_BOOTS, st, bootState, log);
         String clean = p.getProperty(LAST_SHUTDOWN_CLEAN);
         st.lastShutdownClean = clean == null || !"false".equals(clean.trim());
-        st.wrapBoots = count(p, WRAP_BOOTS, bootState, log); // absent in files written before the key existed: 0
+        st.wrapBoots = count(p, WRAP_BOOTS, st, bootState, log); // absent in files written before the key existed: 0
+        String ign = p.getProperty(IGNITION_ON);
+        st.ignitionOn = ign == null || !"false".equals(ign.trim()); // absent: unknown, counts as seen
+        if (p.getProperty(UNHEALTHY_BOOTS) == null && clean == null && p.getProperty(WRAP_BOOTS) == null) {
+            append(log, "WARN", f.getName() + " holds none of its keys (empty or partly written?)");
+            st.readOk = false; // a writer caught mid-write, or not ours
+        }
         return st;
     }
 
-    /** A non-negative count; missing or malformed is 0. */
-    private static int count(Properties p, String key, File bootState, RingLog log) {
+    /** A non-negative count; missing is 0, malformed is 0 and clears {@code st.readOk}. */
+    private static int count(Properties p, String key, State st, File bootState, RingLog log) {
         String n = p.getProperty(key);
         try {
             int v = n == null ? 0 : Integer.parseInt(n.trim());
             return v < 0 ? 0 : v;
         } catch (NumberFormatException e) {
             append(log, "WARN", bootState.getName() + ": bad " + key + ", treated as 0");
+            st.readOk = false;
             return 0;
         }
     }
@@ -487,6 +555,10 @@ public final class BootGuard {
         if (before.lastShutdownClean != after.lastShutdownClean) {
             b.append(LAST_SHUTDOWN_CLEAN).append(' ').append(before.lastShutdownClean).append(" -> ")
                     .append(after.lastShutdownClean).append(" reason=").append(reason).append('\n');
+        }
+        if (before.ignitionOn != after.ignitionOn) {
+            b.append(IGNITION_ON).append(' ').append(before.ignitionOn).append(" -> ").append(after.ignitionOn)
+                    .append(" reason=").append(reason).append('\n');
         }
         return b.toString();
     }
@@ -566,7 +638,8 @@ public final class BootGuard {
     /** False if it failed (logged). */
     private static boolean write(File bootState, State st, RingLog log, DurableFiles.Ops ops) {
         String text = UNHEALTHY_BOOTS + "=" + st.unhealthyBoots + "\n" + LAST_SHUTDOWN_CLEAN + "="
-                + st.lastShutdownClean + "\n" + WRAP_BOOTS + "=" + st.wrapBoots + "\n";
+                + st.lastShutdownClean + "\n" + WRAP_BOOTS + "=" + st.wrapBoots + "\n" + IGNITION_ON + "="
+                + st.ignitionOn + "\n";
         try {
             if (!DurableFiles.replace(bootState, text.getBytes("ISO-8859-1"), ops)) {
                 append(log, "WARN", bootState.getName()

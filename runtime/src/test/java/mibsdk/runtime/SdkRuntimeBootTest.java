@@ -389,6 +389,29 @@ class SdkRuntimeBootTest {
         assertEquals("true", bootState().getProperty("lastShutdownClean"), "written before publish returns");
     }
 
+    /** The run saw KL15 on: boot.state (persistent, not /ramdisk) says so before publish returns; off runs never do. */
+    @Test
+    void ignitionOnIsRecordedInBootState() throws Exception {
+        plugin("hello");
+        start("plugin.start.delay.ms=0\nheap.low.bytes=0\n");
+        assertEquals("false", bootState().getProperty("ignitionOn"), "none yet");
+        fake.setIgnition(false); // KL15 off at boot: not an on
+        assertEquals("false", bootState().getProperty("ignitionOn"));
+        fake.setIgnition(true);
+        assertEquals("true", bootState().getProperty("ignitionOn"));
+        assertTrue(logContains("boot.state ignitionOn false -> true reason=ignition-on"), rt.log().snapshot().toString());
+    }
+
+    /** A crash after KL15 was on that resets the unit (the RAM root is wiped) is counted at the next start. */
+    @Test
+    void unitResetAfterIgnitionOnCountsAtTheNextStart() throws Exception {
+        plugin("hello");
+        write(new File(persist(), "boot.state"), "unhealthyBoots=2\nlastShutdownClean=false\nignitionOn=true\n");
+        start("plugin.start.delay.ms=0\nheap.low.bytes=0\n"); // no power.session: the unit was reset
+        assertTrue(rt.safeMode(), "the third crash while driving");
+        assertEquals("3", bootState().getProperty("unhealthyBoots"));
+    }
+
     /** An adapter's first observation may be "off" (KL15 off at boot): that is no on-to-off transition. */
     @Test
     void anInitialIgnitionOffIsNotACleanShutdown() throws Exception {
@@ -570,12 +593,12 @@ class SdkRuntimeBootTest {
     @Test
     void firstStartAfterAPowerCycleDoesNotCountThePreviousRun() throws Exception {
         plugin("hello");
-        write(new File(persist(), "boot.state"), "unhealthyBoots=2\nlastShutdownClean=false\n");
+        write(new File(persist(), "boot.state"), "unhealthyBoots=2\nlastShutdownClean=false\nignitionOn=false\n");
         start("plugin.start.delay.ms=0\nheap.low.bytes=0\n");
         assertFalse(rt.safeMode());
         assertEquals("2", bootState().getProperty("unhealthyBoots"));
         assertTrue(new File(FakePlatform.roots(tmp).ram(), "power.session").isFile());
-        assertTrue(logContains("previous run ended in a power cycle"), rt.log().snapshot().toString());
+        assertTrue(logContains("the ignition never came on"), rt.log().snapshot().toString());
     }
 
     @Test
