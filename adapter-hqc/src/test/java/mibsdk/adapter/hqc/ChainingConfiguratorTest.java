@@ -460,7 +460,7 @@ class ChainingConfiguratorTest {
         assertFalse(persist.exists());
         init();
         assertTrue(SdkGlobals.wrappingEnabled);
-        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=1\n", text(new File(persist, "boot.state")));
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=1\nignitionOn=false\n", text(new File(persist, "boot.state")));
         assertFalse(new File(base, "boot.state").exists());
     }
 
@@ -556,7 +556,7 @@ class ChainingConfiguratorTest {
         init(); // wrapping and UI
         assertTrue(SdkGlobals.wrappingEnabled);
         assertTrue(SdkGlobals.uiEnabled);
-        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=1\n", text(state), "+1, not +2");
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=1\nignitionOn=false\n", text(state), "+1, not +2");
 
         write(new File(base, "SAFE_MODE"), ""); // wrapping off, UI on
         init();

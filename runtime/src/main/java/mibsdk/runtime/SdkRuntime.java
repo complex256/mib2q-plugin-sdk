@@ -1490,13 +1490,17 @@ public final class SdkRuntime {
      * before publish returns: the unit may lose power any time after the ignition goes off. The one write per
      * ignition-off is the only I/O on the publishing thread (adapters publish from their own threads, never from
      * stock ones). An off before any on is the adapter's first observation (KL15 off at boot), not a shutdown:
-     * marking it would keep a crash loop with the ignition off from ever counting. Never throws.
+     * marking it would keep a crash loop with the ignition off from ever counting. Any on (the first value of the
+     * run included) is also recorded in boot.state ({@link BootGuard#markIgnitionOn}, one write per run): that is
+     * what tells the next boot that a unit reset which wiped the RAM root ended a run with the ignition on, a
+     * crash, not an ignition-off wake-up. Never throws.
      */
     private void noteIgnition(Object event) {
         try {
             if (event instanceof IgnitionChanged) {
                 if (((IgnitionChanged) event).isOn()) {
                     ignitionOnSeen = true;
+                    bootGuard.markIgnitionOn(); // persisted: a crash from here on counts even if the unit resets
                 } else if (ignitionOnSeen) {
                     bootGuard.markCleanShutdown();
                 }

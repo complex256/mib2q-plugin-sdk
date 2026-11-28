@@ -53,13 +53,13 @@ class BootGuardTest {
         BootGuard g = boot();
         assertFalse(g.beginBoot());
         g.markPluginsLoading(false);
-        assertEquals("unhealthyBoots=0\nlastShutdownClean=false\nwrapBoots=1\n", text());
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=false\nwrapBoots=1\nignitionOn=false\n", text());
 
         write("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=1\n");
         BootGuard h = boot();
         assertFalse(h.beginBoot());
         h.markPluginsLoading(true);
-        assertEquals("unhealthyBoots=0\nlastShutdownClean=false\nwrapBoots=0\n", text());
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=false\nwrapBoots=0\nignitionOn=false\n", text());
     }
 
     private String text() throws IOException {
@@ -164,7 +164,7 @@ class BootGuardTest {
         }
         assertTrue(boot().beginBoot());
         boot().reset();
-        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\n", text(state));
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\nignitionOn=false\n", text(state));
         assertFalse(new File(tmp, "boot.state.tmp").exists());
         assertFalse(BootGuard.wouldEnterSafeMode(state, marker, 3));
         assertFalse(boot().beginBoot());
@@ -211,9 +211,9 @@ class BootGuardTest {
         BootGuard g = boot();
         g.beginBoot();
         g.markPluginsLoading(false);
-        assertEquals("unhealthyBoots=0\nlastShutdownClean=false\nwrapBoots=0\n", text(state));
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=false\nwrapBoots=0\nignitionOn=false\n", text(state));
         g.markCleanShutdown();
-        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\n", text(state));
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\nignitionOn=false\n", text(state));
         assertFalse(new File(tmp, "boot.state.tmp").exists());
     }
 
@@ -302,7 +302,8 @@ class BootGuardTest {
         out.close();
         assertFalse(BootGuard.wrapLoopDetected(state, 3));
         assertTrue(configuratorBoot());
-        assertEquals("unhealthyBoots=1\nlastShutdownClean=true\nwrapBoots=1\n", text(state));
+        assertEquals("unhealthyBoots=1\nlastShutdownClean=true\nwrapBoots=1\nignitionOn=true\n", text(state),
+                "a file without the key reads as ignition seen: the configurator keeps that");
 
         out = new FileOutputStream(state);
         out.write("unhealthyBoots=1\nlastShutdownClean=true\nwrapBoots=x\n".getBytes("ISO-8859-1"));
@@ -371,7 +372,7 @@ class BootGuardTest {
         assertFalse(BootGuard.wouldEnterSafeMode(state, marker, session(), 3));
         assertFalse(sessionBoot(log).beginBoot(), "the next drive is normal");
         assertEquals("0", props().getProperty("unhealthyBoots"));
-        assertTrue(logged(log, "INFO", "previous run ended in a power cycle"), log.snapshot().toString());
+        assertTrue(logged(log, "INFO", "the ignition never came on"), log.snapshot().toString());
         assertFalse(logged(log, "WARN", "power.session"), log.snapshot().toString());
     }
 
@@ -414,7 +415,7 @@ class BootGuardTest {
         }
         BootGuard g = sessionBoot(null); // HMI restart after ignition-off, same power session: also clean
         assertFalse(g.beginBoot());
-        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\n", text());
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\nignitionOn=false\n", text());
     }
 
     @Test
@@ -452,14 +453,14 @@ class BootGuardTest {
         assertTrue(sessionBoot(log).beginBoot(), "crash-loop protection kept");
         assertEquals("3", props().getProperty("unhealthyBoots"));
         assertTrue(logged(log, "WARN", "a power cycle cannot be told from an HMI restart"), log.snapshot().toString());
-        assertFalse(logged(log, "INFO", "previous run ended in a power cycle"));
+        assertFalse(logged(log, "INFO", "the ignition never came on"));
     }
 
     /** A missing RAM root is created (as after every power cycle, when /ramdisk/mibsdk is gone). */
     @Test
     void missingRamRootIsCreated() throws Exception {
         assertFalse(new File(tmp, "ramdisk").exists());
-        write("unhealthyBoots=2\nlastShutdownClean=false\nwrapBoots=0\n");
+        write("unhealthyBoots=2\nlastShutdownClean=false\nwrapBoots=0\nignitionOn=false\n");
         assertFalse(BootGuard.wouldEnterSafeMode(state, marker, session(), 3));
         assertFalse(sessionBoot(null).beginBoot(), "first boot of the power session: the last run is not counted");
         assertTrue(session().isFile());
@@ -508,7 +509,7 @@ class BootGuardTest {
                 g.markPluginsLoading(false); // the 30 s plugin delay ended before the standby
             }
             g.markCleanShutdown("power-standby(2)"); // before healthyAfterMs: no markHmiHealthy, no markHealthy
-            assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\n", text());
+            assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\nignitionOn=false\n", text());
         }
         assertFalse(BootGuard.wrapLoopDetected(state, 3));
         assertFalse(BootGuard.wouldEnterSafeMode(state, marker, session(), 3));
@@ -596,20 +597,21 @@ class BootGuardTest {
 
         write("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\n"); // mibpkg sdk safe-mode off
         g.markPluginsLoading(false);
-        assertEquals("unhealthyBoots=0\nlastShutdownClean=false\nwrapBoots=0\n", text(),
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=false\nwrapBoots=0\nignitionOn=true\n", text(),
                 "the reset survives: neither 3 nor wrapBoots=2 comes back");
         assertTrue(logLines(log, "boot.state lastShutdownClean true -> false").size() == 1, log.snapshot().toString());
 
         write("unhealthyBoots=0\nlastShutdownClean=false\nwrapBoots=3\n"); // mibpkg sdk boot-state set-wrap 3
         g.markCleanShutdown("ignition-off");
-        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=3\n", text(), "latched by the new file");
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=3\nignitionOn=true\n", text(),
+                "latched by the new file");
         g.markHmiHealthy();
         assertEquals("3", props().getProperty("wrapBoots"));
         assertTrue(g.wrapLoopLatched());
 
         write("unhealthyBoots=1\nlastShutdownClean=true\nwrapBoots=0\n");
         g.markHealthy();
-        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\n", text());
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=0\nignitionOn=true\n", text());
     }
 
     @Test
@@ -674,6 +676,184 @@ class BootGuardTest {
         FileOutputStream f = new FileOutputStream(dir); // a file where the directory should be
         f.close();
         assertFalse(BootGuard.countWrapBoot(new File(dir, "boot.state"), null));
+    }
+
+    // ---- unit resets: a J9 crash resets the whole unit on the bench (slay -s11 j9), wiping /ramdisk ----
+
+    /** One run: HMI start, plugins load, optionally KL15 on, then the run ends with the unit (no health, no off). */
+    private boolean sessionRun(RingLog log, boolean ignitionOn) {
+        BootGuard g = sessionBoot(log);
+        boolean safe = g.beginBoot();
+        if (!safe) {
+            g.markPluginsLoading(false);
+            if (ignitionOn) {
+                g.markIgnitionOn();
+            }
+        }
+        return safe;
+    }
+
+    /**
+     * Bench F3/U7/C4/B6: a J9 crash resets the unit, so the RAM root is gone at the next start. With the ignition
+     * on that is a crash and must count; three of them trip safe mode (and the configurator predicts it).
+     */
+    @Test
+    void crashLoopWithUnitResetsWhileDrivingStillTrips() throws Exception {
+        RingLog log = new RingLog(100);
+        for (int i = 0; i < 3; i++) {
+            powerCycle(); // the previous run's crash reset the unit
+            assertFalse(BootGuard.wouldEnterSafeMode(state, marker, session(), 3), "configurator, drive " + (i + 1));
+            assertFalse(sessionRun(log, true), "drive " + (i + 1));
+            assertEquals("true", props().getProperty("ignitionOn"), "persisted, not in /ramdisk");
+        }
+        powerCycle();
+        assertTrue(BootGuard.wouldEnterSafeMode(state, marker, session(), 3), "configurator agrees");
+        assertTrue(sessionBoot(log).beginBoot(), "three crashes with the ignition on: safe mode");
+        assertEquals("3", props().getProperty("unhealthyBoots"));
+        assertTrue(logged(log, "INFO", "but the ignition had been on"), log.snapshot().toString());
+    }
+
+    /** The same resets with KL15 never on (ignition-off wake-ups ended by the unit): forgiven, however many. */
+    @Test
+    void unitResetsWithIgnitionNeverOnAreForgiven() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            powerCycle();
+            assertFalse(sessionRun(null, false), "wake-up " + (i + 1));
+            assertEquals("false", props().getProperty("ignitionOn"));
+        }
+        powerCycle();
+        assertFalse(BootGuard.wouldEnterSafeMode(state, marker, session(), 3));
+        assertFalse(sessionBoot(null).beginBoot());
+        assertEquals("0", props().getProperty("unhealthyBoots"));
+    }
+
+    /** The flag belongs to one run: a drive that crashed does not make the next, ignition-off wake-up count. */
+    @Test
+    void ignitionOnIsPerRunNotSticky() throws Exception {
+        powerCycle();
+        assertFalse(sessionRun(null, true)); // a drive, then the unit resets
+        powerCycle();
+        assertFalse(sessionRun(null, false)); // counted: 1. This wake-up never sees KL15 on
+        assertEquals("1", props().getProperty("unhealthyBoots"));
+        assertEquals("false", props().getProperty("ignitionOn"));
+        powerCycle();
+        assertFalse(sessionBoot(null).beginBoot());
+        assertEquals("1", props().getProperty("unhealthyBoots"), "the wake-up is forgiven; the drive stays counted");
+    }
+
+    /** Within one power session (marker present) the ignition does not matter: every unclean run counts. */
+    @Test
+    void hmiRestartWithIgnitionNeverOnStillCountsInOneSession() throws Exception {
+        powerCycle();
+        for (int i = 0; i < 3; i++) {
+            assertFalse(sessionRun(null, false), "HMI start " + (i + 1));
+        }
+        assertTrue(sessionBoot(null).beginBoot());
+        assertEquals("3", props().getProperty("unhealthyBoots"));
+    }
+
+    @Test
+    void ignitionOnIsWrittenOncePerRunAndLogged() throws Exception {
+        RingLog log = new RingLog(100);
+        BootGuard g = sessionBoot(log);
+        g.beginBoot();
+        g.markPluginsLoading(false);
+        g.markIgnitionOn();
+        g.markIgnitionOn(); // a second ignition on: nothing to write
+        assertEquals(1, logLines(log, "boot.state ignitionOn false -> true reason=ignition-on").size(),
+                log.snapshot().toString());
+        assertEquals(1, history().size() - historyBefore(), history().toString());
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=false\nwrapBoots=0\nignitionOn=true\n", text());
+        g.markCleanShutdown();
+        assertEquals("true", props().getProperty("ignitionOn"), "a clean shutdown keeps what the run saw");
+        assertFalse(sessionBoot(null).beginBoot());
+        assertEquals("false", props().getProperty("ignitionOn"), "the next run starts with none");
+    }
+
+    private int historyBefore() throws IOException {
+        int n = 0;
+        for (String line : history()) {
+            if (!line.contains("ignitionOn")) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** The marker could not be created on one boot, then could: the later success forgives one run, not more. */
+    @Test
+    void markerCreatedAfterAFailedBootForgivesOnlyOneRun() throws Exception {
+        File blocker = new File(tmp, "ramdisk");
+        new FileOutputStream(blocker).close(); // a file where /ramdisk should be: no marker possible
+        assertFalse(sessionRun(null, false));
+        assertFalse(sessionRun(null, false)); // counts the first run (fallback): 1
+        assertEquals("1", props().getProperty("unhealthyBoots"));
+        assertTrue(blocker.delete());
+        assertFalse(sessionRun(null, false)); // marker created now: the second run is forgiven
+        assertEquals("1", props().getProperty("unhealthyBoots"));
+        assertFalse(sessionRun(null, false)); // marker present: the third run counts
+        assertEquals("2", props().getProperty("unhealthyBoots"));
+        assertTrue(sessionBoot(null).beginBoot(), "the fourth run counts the third: safe mode");
+        assertEquals("3", props().getProperty("unhealthyBoots"));
+    }
+
+    // ---- a failed re-read keeps the state in memory ----
+
+    /** Unhealthy count 2 must survive a later write whatever the file looked like when it was re-read. */
+    private void assertKeptAcrossBadFile(String badContent) throws Exception {
+        write("unhealthyBoots=2\nlastShutdownClean=true\nwrapBoots=3\nignitionOn=false\n");
+        RingLog log = new RingLog(50);
+        BootGuard g = new BootGuard(state, marker, 3, log);
+        assertFalse(g.beginBoot());
+        assertEquals(2, g.unhealthyBoots());
+
+        write(badContent);
+        g.markPluginsLoading(false); // lastShutdownClean true -> false: this writes
+        assertEquals("unhealthyBoots=2\nlastShutdownClean=false\nwrapBoots=3\nignitionOn=false\n", text(),
+                "the count and the latch were not erased by " + badContent.replace("\n", "|"));
+        assertEquals(2, g.unhealthyBoots());
+        assertEquals(3, g.wrapBoots());
+        assertTrue(logged(log, "WARN", "keeping the counts held in memory"), log.snapshot().toString());
+    }
+
+    @Test
+    void emptyFileReadMidWriteKeepsTheStateInMemory() throws Exception {
+        assertKeptAcrossBadFile("");
+    }
+
+    @Test
+    void malformedCountKeepsTheStateInMemory() throws Exception {
+        assertKeptAcrossBadFile("unhealthyBoots=abc\nlastShutdownClean=false\nwrapBoots=0\n");
+        assertKeptAcrossBadFile("unhealthyBoots=0\nlastShutdownClean=true\nwrapBoots=1.5\n");
+    }
+
+    @Test
+    void garbageFileKeepsTheStateInMemory() throws Exception {
+        assertKeptAcrossBadFile("\\u12 not a properties file\n");
+        assertKeptAcrossBadFile("garbage without keys\n");
+    }
+
+    @Test
+    void unreadableFileKeepsTheStateInMemory() throws Exception {
+        write("unhealthyBoots=2\nlastShutdownClean=true\nwrapBoots=3\nignitionOn=false\n");
+        BootGuard g = new BootGuard(state, marker, 3, new RingLog(50));
+        g.beginBoot();
+        assertTrue(state.setReadable(false));
+        org.junit.jupiter.api.Assumptions.assumeFalse(state.canRead(), "running as a user that reads anything");
+        g.markPluginsLoading(false);
+        assertTrue(state.setReadable(true));
+        assertEquals("unhealthyBoots=2\nlastShutdownClean=false\nwrapBoots=3\nignitionOn=false\n", text());
+    }
+
+    /** A cleanly read file still wins, even a missing one (mibpkg removed it): that is a reset. */
+    @Test
+    void missingFileIsAResetNotAFailedRead() throws Exception {
+        write("unhealthyBoots=2\nlastShutdownClean=true\nwrapBoots=2\nignitionOn=false\n");
+        BootGuard g = boot();
+        g.beginBoot();
+        assertTrue(state.delete());
+        g.markPluginsLoading(false);
+        assertEquals("unhealthyBoots=0\nlastShutdownClean=false\nwrapBoots=0\nignitionOn=false\n", text());
     }
 
     /** Triage T1: boot.state is in place but its final sync failed: a WARN says it may not survive. */

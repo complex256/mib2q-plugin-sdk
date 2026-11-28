@@ -8,12 +8,15 @@ Bench builds carried a `+bench.N` tag and are not releases.
 
 ### Fixed
 
-- **A power cycle no longer counts as an unhealthy boot.** A unit that woke with the ignition off and powered down
-  again within a minute or two counted each wake-up as a crash, so three of them put the SDK in safe mode. The boot
-  guard now keeps a power-session marker, `/ramdisk/mibsdk/power.session` (tmpfs, wiped by a power cycle): with the
-  marker missing at boot, the previous run is not counted. HMI restarts within one power session still count, so a
-  crash loop still enters safe mode after three. If `/ramdisk` is missing or not writable, every unclean run counts,
-  as before.
+- **An ignition-off wake-up no longer counts as an unhealthy boot.** A unit that woke with the ignition off and
+  powered down again within a minute or two counted each wake-up as a crash, so three of them put the SDK in safe
+  mode. The boot guard now keeps a power-session marker, `/ramdisk/mibsdk/power.session` (tmpfs, wiped by a unit
+  reset or power cycle), and records in `boot.state` (`ignitionOn=true|false`, persistent) whether KL15 was on
+  during the run. A previous run is not counted only if the marker is missing **and** KL15 never came on in it.
+  A crash after KL15 was on still counts, even when it resets the unit (a J9 crash does on the bench, which wipes
+  `/ramdisk`), so a crash loop while driving still enters safe mode after three. HMI restarts within one power
+  session count as before. If `/ramdisk` is missing or not writable, every unclean run counts, as before. A
+  `boot.state` without `ignitionOn` reads as "ignition was on".
 - **A wake-up ended by the power manager is a clean run, for both boot counters.** When DSIPowerManagement reports
   a change into standby or off, the runtime records the shutdown as clean at once, whatever the ignition did. Before,
   only an ignition off after an ignition on counted, so short ignition-off wake-ups raised `wrapBoots` until hooking
@@ -24,6 +27,11 @@ Bench builds carried a `+bench.N` tag and are not releases.
   `/tmp/mibsdk.log`.
 - The boot guard reads `boot.state` again before every write, so a reset by mibpkg while the HMI runs is no longer
   overwritten with the old counts.
+  A re-read that fails (unreadable file, malformed count, or a writer caught mid-write) keeps the counts held in
+  memory instead of adopting 0 / clean / 0, which the next write would have saved over a count or the wrap latch.
+- The first DSIPowerManagement state of a run is logged (`power state initial <name>(<value>)`). If it arrives more
+  than 5 s after the listener registered, the service sent no initial state: it is treated as the first change, so
+  the first real standby is not swallowed.
 
 ## 0.9.0 — 2026-11-18
 

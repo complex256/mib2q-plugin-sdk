@@ -29,7 +29,13 @@ import org.dsi.ifc.powermanagement.DSIPowerManagementListener;
  * change into a down state ({@link #DOWN_STATES}: off or one of the standbys) calls
  * {@link mibsdk.platform.PlatformHost#powerDown} on the pump thread, so the runtime marks the run clean whatever the
  * ignition did (an ignition-off wake-up has no on to follow). The first state of the run is not a change, as with
- * the ignition: a unit that starts in standby and crash-loops there must still be counted. The callback thread only
+ * the ignition: a unit that starts in standby and crash-loops there must still be counted. That holds only if
+ * DSIPowerManagement delivers the current state when the listener registers. The bridge cannot assume it, so the
+ * first state is logged once, on the pump thread, at INFO: {@code power state initial <name>(<value>)}, and the car
+ * log shows whether it came within about a second of the attach. A first state that arrives later than
+ * {@link #INITIAL_WINDOW_MS} after {@link #attach} was not an initial delivery but the first real change (the
+ * service sends changes only): it is treated as a change, and logged as {@code power state first change ...}, so
+ * the first real standby is never swallowed. The callback thread only
  * compares ints and bumps a counter; back-to-back down changes coalesce into one call naming the latest. The state
  * values are read at run time ({@link DsiConstants}); if they cannot be read, or a down state equals
  * {@code POWERSTATE_ON}, this part is off (logged).
@@ -48,6 +54,9 @@ public final class IgnitionBridge {
         "POWERSTATE_OFF", "POWERSTATE_STANDBY", "POWERSTATE_STANDBY_RESTRICTED", "POWERSTATE_STANDBY_PWR_SAVE"
     };
     private static final int UNSET = Integer.MIN_VALUE;
+    /** A first power state later than this after attach is a change, not the initial delivery. */
+    static final long INITIAL_WINDOW_MS = 5000;
+    private static final String LOG_SOURCE = "mibsdk.hqc";
 
     private final EventPump pump;
     private final int validFlag;
@@ -65,11 +74,18 @@ public final class IgnitionBridge {
             drain();
         }
     };
+    private final int onValue = DsiConstants.get(PM, "POWERSTATE_ON"); // for the log only
     private final int[] downValues; // parallel to downNames; empty: power state not watched
     private final String[] downNames;
     private int cbPower = UNSET; // callback thread only: the last valid power state
     private volatile int downIndex; // callback-written before downs: the latest down state
     private volatile int downs; // callback-written: changes into a down state so far
+    private volatile long attachedAtNanos; // set by attach, before the notification is registered
+    private volatile boolean attached;
+    private volatile int firstState; // callback-written before firstSeen
+    private volatile boolean firstLate; // callback-written before firstSeen: arrived after INITIAL_WINDOW_MS
+    private volatile boolean firstSeen; // callback-written once: the first valid power state
+    private boolean firstLogged; // pump thread only
     private int downsHandled; // pump thread only
     private final Runnable applyPower = new Runnable() {
         public void run() {
@@ -116,7 +132,15 @@ public final class IgnitionBridge {
                 int prev = cbPower;
                 cbPower = state;
                 if (prev == UNSET) {
-                    return; // the first state of the run is not a change
+                    boolean late = attached && (System.nanoTime() - attachedAtNanos) / 1000000L > INITIAL_WINDOW_MS;
+                    firstState = state;
+                    firstLate = late;
+                    firstSeen = true;
+                    IgnitionBridge.this.pump.signal(applyPower); // the pump logs it
+                    if (!late) {
+                        return; // the initial state of the run is not a change
+                    }
+                    // no initial delivery: this is the first real change
                 }
                 for (int i = 0; i < downValues.length; i++) {
                     if (downValues[i] == state) {
@@ -149,6 +173,7 @@ public final class IgnitionBridge {
 
     /** Pump thread: one {@code powerDown} per batch of new down changes, naming the latest. */
     private void drainPower() {
+        logFirstPowerState();
         int n = downs; // volatile read first: downIndex is visible
         if (n == downsHandled) {
             return;
@@ -157,6 +182,29 @@ public final class IgnitionBridge {
         int i = downIndex;
         String name = downNames[i].substring("POWERSTATE_".length()).toLowerCase();
         pump.powerDownFromPump(name + "(" + downValues[i] + ")");
+    }
+
+    /** Pump thread: the first valid power state of the run, once, in the log (see the class comment). */
+    private void logFirstPowerState() {
+        if (firstLogged || !firstSeen) {
+            return;
+        }
+        firstLogged = true;
+        String name = stateName(firstState);
+        SdkGlobals.LOG.append("INFO", LOG_SOURCE, firstLate
+                ? "power state first change " + name + " (no initial state within " + INITIAL_WINDOW_MS
+                        + " ms of attach: treated as a change)"
+                : "power state initial " + name);
+    }
+
+    /** {@code standby(2)}: the lower-case name of a down state, {@code on(<v>)} or {@code state(<v>)}. */
+    private String stateName(int v) {
+        for (int i = 0; i < downValues.length; i++) {
+            if (downValues[i] == v) {
+                return downNames[i].substring("POWERSTATE_".length()).toLowerCase() + "(" + v + ")";
+            }
+        }
+        return (v == onValue ? "on(" : "state(") + v + ")";
     }
 
     /**
@@ -200,6 +248,8 @@ public final class IgnitionBridge {
             if (closed || service != null) {
                 return;
             }
+            attachedAtNanos = System.nanoTime();
+            attached = true;
             s.setNotification((DSIListener) listener);
             service = s;
         }
@@ -220,6 +270,12 @@ public final class IgnitionBridge {
                 // the service may be gone already
             }
         }
+    }
+
+    /** Tests: pretends the listener was registered {@code ms} ago. */
+    void attachedAgo(long ms) {
+        attachedAtNanos = System.nanoTime() - ms * 1000000L;
+        attached = true;
     }
 
     /** The bridge's DSI listener (tests). */

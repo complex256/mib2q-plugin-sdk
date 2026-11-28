@@ -46,10 +46,13 @@ why a plugin cannot call a stock HMI class even by accident.
 3. The configurator checks `/ifs/version_info.txt` and selects an adapter. No matching adapter means the
    SDK stops and loads no plugins.
 4. The `BootGuard` reads `boot.state`. If the previous boots were unhealthy, this is a safe-mode boot:
-   pending overrides are restored and no plugins load. A run counts as unhealthy only if the HMI restarted
-   within one power session: the guard keeps a marker, `/ramdisk/mibsdk/power.session`, that a power cycle
-   wipes. With the marker missing, the previous run ended with the unit's power (for example a wake-up with the
-   ignition off) and is not counted. If the marker cannot be created, every unclean run counts, as before.
+   pending overrides are restored and no plugins load. A run that ended with the unit, not with an HMI restart,
+   is not counted if the ignition never came on during it (for example a wake-up with the ignition off). The
+   guard tells the two apart with a marker, `/ramdisk/mibsdk/power.session`, that a unit reset or power cycle
+   wipes, and with `ignitionOn` in `boot.state` (persistent: it survives a reset), which says whether KL15 was
+   on during the run. Marker missing and `ignitionOn=false`: not counted. Anything else counts, so a crash after
+   the ignition was on counts even when it resets the unit. If the marker cannot be created, every unclean run
+   counts, as before.
    A run also ends clean when the power manager reports standby or off, or the ignition goes off after it was
    on. Every change to `boot.state` is logged and appended to `boot.history` next to it.
 5. After the configured delay (30 s by default), the runtime discovers `plugins/*.jar`, validates each
