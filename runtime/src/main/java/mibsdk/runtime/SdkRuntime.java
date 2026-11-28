@@ -392,8 +392,8 @@ public final class SdkRuntime {
                 RuntimeConstants.PLUGIN_PARENT_PREFIXES);
         log.setClock(clock);
         this.ledger = new OverrideLedger(cfg.ledgerFile(), clock, log);
-        this.bootGuard = new BootGuard(cfg.bootStateFile(), cfg.safeModeMarker(), cfg.safeModeAfterUnhealthyBoots(),
-                log);
+        this.bootGuard = new BootGuard(cfg.bootStateFile(), cfg.safeModeMarker(), cfg.powerSessionMarker(),
+                cfg.safeModeAfterUnhealthyBoots(), log);
         this.storageQuota = new StorageQuota(cfg.dataDir(), cfg.storagePluginMaxBytes(), cfg.storageTotalMaxBytes());
         this.toggles = new UserToggles(cfg.userTogglesFile(), log);
         this.statusBar = loadStatusBar();

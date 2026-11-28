@@ -98,6 +98,11 @@ class SdkRuntimeBootTest {
         return FakePlatform.roots(tmp).persist();
     }
 
+    /** An earlier HMI run of this power session left boot.state: its power.session marker is still in RAM. */
+    private void samePowerSession() throws IOException {
+        write(new File(FakePlatform.roots(tmp).ram(), "power.session"), "power\n");
+    }
+
     private File logFile() {
         return new File(tmp, "mibsdk.log");
     }
@@ -351,6 +356,7 @@ class SdkRuntimeBootTest {
     void unhealthyBootsEnterSafeModeAndStayUnhealthy() throws Exception {
         plugin("hello");
         write(new File(persist(), "boot.state"), "unhealthyBoots=2\nlastShutdownClean=false\n");
+        samePowerSession();
         start("plugin.start.delay.ms=0\nheap.low.bytes=0\n");
 
         assertTrue(rt.safeMode());
@@ -400,6 +406,7 @@ class SdkRuntimeBootTest {
     void healthyAfterUptimeWithPluginsEnabled() throws Exception {
         plugin("hello");
         write(new File(persist(), "boot.state"), "unhealthyBoots=1\nlastShutdownClean=false\n");
+        samePowerSession();
         start("plugin.start.delay.ms=30000\nhealthy.after.ms=60000\nheap.low.bytes=0\n");
         assertEquals("2", bootState().getProperty("unhealthyBoots"));
 
@@ -542,10 +549,23 @@ class SdkRuntimeBootTest {
         assertEquals("0", bootState().getProperty("unhealthyBoots"), "the HMI itself survived: no crash to count");
     }
 
+    /** 11-27: the previous run loaded plugins and lost power (no ignition-on): the RAM root is fresh, not counted. */
+    @Test
+    void firstStartAfterAPowerCycleDoesNotCountThePreviousRun() throws Exception {
+        plugin("hello");
+        write(new File(persist(), "boot.state"), "unhealthyBoots=2\nlastShutdownClean=false\n");
+        start("plugin.start.delay.ms=0\nheap.low.bytes=0\n");
+        assertFalse(rt.safeMode());
+        assertEquals("2", bootState().getProperty("unhealthyBoots"));
+        assertTrue(new File(FakePlatform.roots(tmp).ram(), "power.session").isFile());
+        assertTrue(logContains("previous run ended in a power cycle"), rt.log().snapshot().toString());
+    }
+
     @Test
     void notMarkedHealthyIfStoppedFirst() throws Exception {
         plugin("hello");
         write(new File(persist(), "boot.state"), "unhealthyBoots=1\nlastShutdownClean=false\n");
+        samePowerSession();
         start("plugin.start.delay.ms=0\nhealthy.after.ms=60000\nheap.low.bytes=0\n");
         rt.stop();
         clock.advance(60000);
