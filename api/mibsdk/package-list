@@ -14,6 +14,7 @@ $dokka.location:mibsdk.adapter.fake/FakePlatform/ecuSoundDirections/#/PointingTo
 $dokka.location:mibsdk.adapter.fake/FakePlatform/features/#/PointingToDeclaration/mibsdk/mibsdk.adapter.fake/-fake-platform/features.html
 $dokka.location:mibsdk.adapter.fake/FakePlatform/id/#/PointingToDeclaration/mibsdk/mibsdk.adapter.fake/-fake-platform/id.html
 $dokka.location:mibsdk.adapter.fake/FakePlatform/parking/#/PointingToDeclaration/mibsdk/mibsdk.adapter.fake/-fake-platform/parking.html
+$dokka.location:mibsdk.adapter.fake/FakePlatform/powerDown/#java.lang.String/PointingToDeclaration/mibsdk/mibsdk.adapter.fake/-fake-platform/power-down.html
 $dokka.location:mibsdk.adapter.fake/FakePlatform/roots/#java.io.File/PointingToDeclaration/mibsdk/mibsdk.adapter.fake/-fake-platform/roots.html
 $dokka.location:mibsdk.adapter.fake/FakePlatform/setFeatures/#java.util.Set<java.lang.String>/PointingToDeclaration/mibsdk/mibsdk.adapter.fake/-fake-platform/set-features.html
 $dokka.location:mibsdk.adapter.fake/FakePlatform/setIgnition/#boolean/PointingToDeclaration/mibsdk/mibsdk.adapter.fake/-fake-platform/set-ignition.html
