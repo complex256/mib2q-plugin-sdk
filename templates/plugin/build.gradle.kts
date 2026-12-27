@@ -1,3 +1,3 @@
 plugins {
-    id("mibsdk.plugin") version "0.9.0"
+    id("mibsdk.plugin") version "0.10.0"
 }

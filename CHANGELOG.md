@@ -4,7 +4,7 @@ All notable changes to the SDK package and the plugin API. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow semver as mibpkg compares them.
 Bench builds carried a `+bench.N` tag and are not releases.
 
-## Unreleased
+## 0.10.0 — 2026-12-26
 
 ### Fixed
 
@@ -20,7 +20,8 @@ Bench builds carried a `+bench.N` tag and are not releases.
 - **A wake-up ended by the power manager is a clean run, for both boot counters.** When DSIPowerManagement reports
   a change into standby or off, the runtime records the shutdown as clean at once, whatever the ignition did. Before,
   only an ignition off after an ignition on counted, so short ignition-off wake-ups raised `wrapBoots` until hooking
-  turned off (`wrapping=off reason=wrap-boots n=3`). The first power state of a run is not a change, so a crash loop
+  turned off (`wrapping=off reason=wrap-boots n=3`). This helps only when the power manager reports the standby or off
+  before the run ends; see Known issues. The first power state of a run is not a change, so a crash loop
   that starts in standby is still counted.
 - Every change to `boot.state` is logged (`boot.state <key> <old> -> <new> reason=<why>`) before it is written, and
   appended to `/mnt/persist/mibsdk/boot.history` (bounded, 16 KiB), which survives the power cycles that wipe
@@ -32,6 +33,18 @@ Bench builds carried a `+bench.N` tag and are not releases.
 - The first DSIPowerManagement state of a run is logged (`power state initial <name>(<value>)`). If it arrives more
   than 5 s after the listener registered, the service sent no initial state: it is treated as the first change, so
   the first real standby is not swallowed.
+
+### Known issues
+
+- **`wrapBoots` can still reach 3 and turn hooking off.** The two fixes above stop an ignition-off wake-up from
+  raising `unhealthyBoots`, and a wake-up that ends with a power-manager standby or off signal clears `wrapBoots`.
+  A boot that ends before the HMI-healthy timer fires (`healthyAfterMs`) **without** such a signal (power simply
+  cut, or the HMI killed) still leaves its `wrapBoots` count in place, so repeated short boots like that still add
+  up. At 3 the wrap loop latches: the next boot logs `wrapping=off reason=wrap-boots n=3` and passes everything
+  through. The latch does not clear itself. The boot that reaches 3 can run healthy and it still stays at 3,
+  because a count at the threshold is never cleared by the HMI-healthy timer, a clean shutdown or a plugin load.
+  Only a reset clears it: **Leave SDK safe mode** in GEM → mibpkg (mibpkg 0.16.0 or later), or
+  `mibpkg sdk safe-mode off`. This release does not change that behaviour.
 
 ## 0.9.0 — 2026-11-18
 

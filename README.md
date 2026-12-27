@@ -138,7 +138,7 @@ See [Build and test](https://complex256.github.io/mib2q-plugin-sdk/contributing/
 
 ## Status
 
-- API 9, SDK 0.9.0. See [CHANGELOG.md](CHANGELOG.md).
+- API 9, SDK 0.10.0. See [CHANGELOG.md](CHANGELOG.md).
 - Verified on a bench unit. One car-readiness gate (parking override against a real PDC ECU) remains open.
 - Not compatible with some third-party phone-projection mods: both replace some of the same stock classes.
 
