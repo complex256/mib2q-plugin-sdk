@@ -1,0 +1,112 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "dev.complex256.mibsdk",
+    "module": "adapter-fake",
+    "version": "0.10.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "8.13"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.version": 8,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api"
+      },
+      "dependencies": [
+        {
+          "group": "dev.complex256.mibsdk",
+          "module": "api",
+          "version": {
+            "requires": "0.10.0"
+          }
+        },
+        {
+          "group": "dev.complex256.mibsdk",
+          "module": "platform",
+          "version": {
+            "requires": "0.10.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "adapter-fake-0.10.0.jar",
+          "url": "adapter-fake-0.10.0.jar",
+          "size": 9583,
+          "sha512": "738c8c0f52e99a3e12f661b6edc90f9c50901c2ed440621e553917069a9ec93bb85701fe933e4b6bb452137e071a5b3e98ce0d67fbede9194b252202a97a58b9",
+          "sha256": "a6d96703747644119543604f17b9d9757a0ed1b302bd33d083b32715f4a6d2d3",
+          "sha1": "6641783b829d35fdd60c8955b79461981dcdc2c5",
+          "md5": "f118ac3b15997200ab3e734359701881"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.version": 8,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "dev.complex256.mibsdk",
+          "module": "api",
+          "version": {
+            "requires": "0.10.0"
+          }
+        },
+        {
+          "group": "dev.complex256.mibsdk",
+          "module": "platform",
+          "version": {
+            "requires": "0.10.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "adapter-fake-0.10.0.jar",
+          "url": "adapter-fake-0.10.0.jar",
+          "size": 9583,
+          "sha512": "738c8c0f52e99a3e12f661b6edc90f9c50901c2ed440621e553917069a9ec93bb85701fe933e4b6bb452137e071a5b3e98ce0d67fbede9194b252202a97a58b9",
+          "sha256": "a6d96703747644119543604f17b9d9757a0ed1b302bd33d083b32715f4a6d2d3",
+          "sha1": "6641783b829d35fdd60c8955b79461981dcdc2c5",
+          "md5": "f118ac3b15997200ab3e734359701881"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "adapter-fake-0.10.0-sources.jar",
+          "url": "adapter-fake-0.10.0-sources.jar",
+          "size": 6052,
+          "sha512": "0ea9635feda985d3daf16a7f924d30f34ffcf9e0dd6d1876d6d2fae85ca8e403a282d111847d8e1226cb4b380ca487babe89fd6e2dbccabaf2631b8d73e622c3",
+          "sha256": "5bd8e408b8a4e14cc756810f53e52a9931b06179082c4d9c8de442a44a4dee46",
+          "sha1": "6f583a60b732618ec0f1c851a044400d5d4b381b",
+          "md5": "57bde0e1408a56445d25e8a7263b65c3"
+        }
+      ]
+    }
+  ]
+}

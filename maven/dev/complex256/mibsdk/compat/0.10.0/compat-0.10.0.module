@@ -1,0 +1,80 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "dev.complex256.mibsdk",
+    "module": "compat",
+    "version": "0.10.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "8.13"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.version": 4,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api"
+      },
+      "files": [
+        {
+          "name": "compat-0.10.0.jar",
+          "url": "compat-0.10.0.jar",
+          "size": 11237,
+          "sha512": "1e30f57184ddd68706abccf385f0239a844848c4a288ee6a56b5944c55ee6b0dde3492c35b7524aaccee76dea03eaddf34b4ce1243751510ae6a94596085304e",
+          "sha256": "7e229cc5b36cd9fcb09de66b9e1593eca94d5ac72b2ec4df563c4a53aea40f36",
+          "sha1": "fa8261ae37313a3062caf70f82a0e4e84e63aed7",
+          "md5": "f5a35b9c13b4237d546ec1de28f96b5c"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.version": 4,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "compat-0.10.0.jar",
+          "url": "compat-0.10.0.jar",
+          "size": 11237,
+          "sha512": "1e30f57184ddd68706abccf385f0239a844848c4a288ee6a56b5944c55ee6b0dde3492c35b7524aaccee76dea03eaddf34b4ce1243751510ae6a94596085304e",
+          "sha256": "7e229cc5b36cd9fcb09de66b9e1593eca94d5ac72b2ec4df563c4a53aea40f36",
+          "sha1": "fa8261ae37313a3062caf70f82a0e4e84e63aed7",
+          "md5": "f5a35b9c13b4237d546ec1de28f96b5c"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "compat-0.10.0-sources.jar",
+          "url": "compat-0.10.0-sources.jar",
+          "size": 8848,
+          "sha512": "7239ef1a8f4f394faa05d1584ee2211c8df70870c3fb4b83b812cbf18f314c5130417c0e0807755fac83f5aec9f7eb40ed5fee8430ef44d160d9f64c40523a9d",
+          "sha256": "2652e6887d59dfd59a1999c3bda2b766a564a54754a819aaad559c3b85f4c4bb",
+          "sha1": "48b09b0a212bc5d51a4f7e30443ab2ed97259652",
+          "md5": "5b8430d3ed6f8bc65ce03d144362dfef"
+        }
+      ]
+    }
+  ]
+}

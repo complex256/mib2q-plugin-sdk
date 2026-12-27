@@ -1,0 +1,112 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "dev.complex256.mibsdk",
+    "module": "plugin-test",
+    "version": "0.10.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "8.13"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.version": 8,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api"
+      },
+      "dependencies": [
+        {
+          "group": "dev.complex256.mibsdk",
+          "module": "adapter-fake",
+          "version": {
+            "requires": "0.10.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "plugin-test-0.10.0.jar",
+          "url": "plugin-test-0.10.0.jar",
+          "size": 11968,
+          "sha512": "1d696022834ac5d6e6ca617691e24017f6a581f57df96ea7c02ee0511ce19e6b580c045a7af67984821fe11d72801c7abd7c874508c3fb8cc0da1ac5fcd22978",
+          "sha256": "dbe4492486de14215131f1934d4641e100ede618028be1b595689be2ad6c142b",
+          "sha1": "32658e07f2084bec8e2a8ab8f3c378e0d6bb5c06",
+          "md5": "b2a3381bdab811f3193e3c06014c38f9"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.version": 8,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "dev.complex256.mibsdk",
+          "module": "runtime",
+          "version": {
+            "requires": "0.10.0"
+          }
+        },
+        {
+          "group": "dev.complex256.mibsdk",
+          "module": "api",
+          "version": {
+            "requires": "0.10.0"
+          }
+        },
+        {
+          "group": "dev.complex256.mibsdk",
+          "module": "adapter-fake",
+          "version": {
+            "requires": "0.10.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "plugin-test-0.10.0.jar",
+          "url": "plugin-test-0.10.0.jar",
+          "size": 11968,
+          "sha512": "1d696022834ac5d6e6ca617691e24017f6a581f57df96ea7c02ee0511ce19e6b580c045a7af67984821fe11d72801c7abd7c874508c3fb8cc0da1ac5fcd22978",
+          "sha256": "dbe4492486de14215131f1934d4641e100ede618028be1b595689be2ad6c142b",
+          "sha1": "32658e07f2084bec8e2a8ab8f3c378e0d6bb5c06",
+          "md5": "b2a3381bdab811f3193e3c06014c38f9"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "plugin-test-0.10.0-sources.jar",
+          "url": "plugin-test-0.10.0-sources.jar",
+          "size": 7271,
+          "sha512": "d381488b3d5b7dfb79dd80c4bcb28666429eafed6dfad4765cf551612d7bf7994aad7f654c0720d256e06f73f47a74e682d337faf943a037c6a78e4ec0a53c5a",
+          "sha256": "1537c58aa4c28f31ec924bfdc86498a85fdb03e09bb9f7d034276298a38f57c2",
+          "sha1": "4f3160b2f48a92f06ab326e7db6391f107e6d7ad",
+          "md5": "d1bbdf2394f8308d6329924ded6dbabe"
+        }
+      ]
+    }
+  ]
+}
